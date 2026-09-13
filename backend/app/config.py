@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     fixer_model: str = "openai/gpt-oss-20b"  # plain-text repair; keeps 120b TPM budget for codegen
     fallback_model: str = "qwen/qwen3.8-27b"  # use when the primary model hits a daily cap
     premium_model: str | None = None  # optional router model for hard repair cases
+    router_fallback_model: str | None = None  # AgentRouter model used as the last resort when every Groq key is daily-capped (None = premium_model, else disabled)
     premium_repair_enabled: bool = False
     premium_repair_max_calls: int = 1
     math_expert_enabled: bool = True
@@ -42,6 +43,7 @@ class Settings(BaseSettings):
     router_api_key: str | None = None  # AgentRouter (OpenAI-compatible)
     router_base_url: str = "https://agentrouter.org/v1"
     sequential_scenes: bool = True  # roll context forward scene-to-scene (quality > speed)
+    continuity_recent_specs: int = 2  # raw spec_json blocks fed to the next scene's generator
     max_scenes: int = 4
     max_narration_seconds: int = 35
     max_storyboard_revisions: int = 2

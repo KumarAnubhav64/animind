@@ -100,6 +100,37 @@ def test_renderer_normalizes_numpy_direction_rotation_and_rejects_placeholder():
     assert video is None
 
 
+def test_normalize_injects_layout_helpers_only_when_called_and_undefined():
+    # Raw LLM code that CALLS the helpers (as HOUSE_STYLE teaches) but never
+    # defines them gets the shared definitions prepended.
+    raw = (
+        "from manim import *\n\n"
+        "class VideoScene(Scene):\n"
+        "    def construct(self):\n"
+        "        c = Circle(radius=2).move_to([-3.0, 0, 0])\n"
+        "        _keep_in_frame(c)\n"
+        "        self.play(Create(c), run_time=2)\n"
+    )
+    out = normalize_manim_code(raw)
+    assert "def _keep_in_frame(m):" in out
+    assert out.index("def _keep_in_frame(m):") < out.index("class VideoScene")
+    # Idempotent: a second pass must not duplicate the prelude.
+    assert normalize_manim_code(out) == out
+    # Code that ships its own definitions (spec-compiled) is untouched.
+    compiled = (
+        "from manim import *\n\n"
+        "def _fit(m, max_width, max_height, fill=False):\n"
+        "    return m\n\n\n"
+        "class VideoScene(Scene):\n"
+        "    def construct(self):\n"
+        "        _fit(Circle(), 5.55, 3.05, True)\n"
+    )
+    assert normalize_manim_code(compiled) == compiled
+    # Code with no helper references gains no prelude.
+    plain = "from manim import *\n\nclass VideoScene(Scene):\n    pass\n"
+    assert normalize_manim_code(plain) == plain
+
+
 def test_preflight_rejects_repeated_untransformed_triangles():
     assert "transformation" in (preflight_visual_code("Circle()\n" + "Triangle()\n" * 4) or "")
 
@@ -601,7 +632,7 @@ def test_daily_token_cap_uses_fallback_once(monkeypatch):
 
     llm = DailyCappedLLM()
     fallback = FallbackLLM()
-    monkeypatch.setattr("app.agents.scene_graph.fallback_llm", lambda: fallback)
+    monkeypatch.setattr("app.agents.llm._groq", lambda *_a, **_k: fallback)
     result = asyncio.run(
         llm_with_retry(llm, [("human", "test")], attempts=4, wait_s=0)
     )

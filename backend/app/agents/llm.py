@@ -2,6 +2,7 @@ import os
 import time
 import random
 import asyncio
+import itertools
 
 from functools import lru_cache
 from typing import TypeVar
@@ -72,6 +73,94 @@ def _groq(model: str, temperature: float, api_key: str | None = None, max_tokens
         **_LLM_KWARGS,
         **kwargs,
     )
+
+
+_GROQ_RING: itertools.cycle | None = None
+_GROQ_RING_KEYS: tuple[str, ...] = ()
+
+
+def _groq_keys() -> tuple[str, ...]:
+    """Every configured Groq API key (primary first, then the backup)."""
+    s = get_settings()
+    keys = [s.groq_api_key]
+    if s.groq_api_key_backup:
+        keys.append(s.groq_api_key_backup)
+    return tuple(k for k in keys if k)
+
+
+def _next_groq_key(exclude: frozenset[str] = frozenset()) -> str | None:
+    """Next round-robin Groq key not in ``exclude`` (keys that hit a hard cap /
+    rate limit for the current request), or None when every configured key is
+    excluded. Rotation spreads the daily token quota evenly across all keys
+    instead of draining the primary first and only falling over to the backup
+    once the primary is exhausted."""
+    global _GROQ_RING, _GROQ_RING_KEYS
+    keys = _groq_keys()
+    if not keys:
+        return None
+    if keys != _GROQ_RING_KEYS:
+        _GROQ_RING_KEYS = keys
+        _GROQ_RING = itertools.cycle(keys)
+    assert _GROQ_RING is not None
+    for _ in range(len(keys)):
+        candidate = next(_GROQ_RING)
+        if candidate not in exclude:
+            return candidate
+    return None
+
+
+def _is_groq_chat(llm) -> bool:
+    return isinstance(llm, ChatGroq)
+
+
+def with_groq_key(llm, api_key: str) -> ChatGroq:
+    """Rebuild a Groq client with the same model/temperature/max_tokens as
+    ``llm`` but bound to ``api_key``. Used to move a request off a key that just
+    hit a rate cap without changing the model or output budget."""
+    model = getattr(llm, "model_name", None) or getattr(llm, "model", None) or ""
+    return _groq(
+        model,
+        getattr(llm, "temperature", 0.6),
+        api_key=api_key,
+        max_tokens=getattr(llm, "max_tokens", None) or None,
+    )
+
+
+def router_llm(
+    model: str,
+    temperature: float = 0.2,
+    *,
+    max_tokens: int | None = None,
+):
+    """AgentRouter (OpenAI-compatible) client for ``model`` — a separate, paid
+    quota that keeps the pipeline alive once the Groq free-tier daily caps are
+    gone. Returns None when no model or router key is configured."""
+    s = get_settings()
+    if not model or not s.router_api_key:
+        return None
+    from langchain_openai import ChatOpenAI
+
+    kwargs: dict = {}
+    if max_tokens:
+        kwargs["max_tokens"] = max_tokens
+    return ChatOpenAI(
+        model=model,
+        api_key=s.router_api_key,
+        base_url=s.router_base_url,
+        temperature=temperature,
+        timeout=120,
+        default_headers={"User-Agent": "animind/1.0"},
+        **kwargs,
+    )
+
+
+def tpd_router_llm(temperature: float = 0.2, *, max_tokens: int | None = None):
+    """The last-resort router model for daily-cap dead-ends: premium_model when
+    set, else the explicit router_fallback_model. None disables the router
+    tier."""
+    s = get_settings()
+    model = s.premium_model or s.router_fallback_model or ""
+    return router_llm(model, temperature=temperature, max_tokens=max_tokens)
 
 
 # Hard ceiling Groq's free tier enforces per request (input + reserved output).
@@ -273,15 +362,6 @@ def fallback_llm(temperature: float = 0.3) -> ChatGroq:
 def premium_llm(temperature: float = 0.2):
     """Optional surgical router model for hard continuity/QA repairs."""
     s = get_settings()
-    if not s.premium_model or not s.router_api_key:
+    if not s.premium_model:
         return None
-    from langchain_openai import ChatOpenAI
-
-    return ChatOpenAI(
-        model=s.premium_model,
-        api_key=s.router_api_key,
-        base_url=s.router_base_url,
-        temperature=temperature,
-        timeout=120,
-        default_headers={"User-Agent": "animind/1.0"},
-    )
+    return router_llm(s.premium_model, temperature=temperature)

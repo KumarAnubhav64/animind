@@ -11,7 +11,6 @@ from app.agents.llm import (
     _CODER_MAX_TOKENS,
     _FIXER_MAX_TOKENS,
     coder_llm,
-    fallback_llm,
     fixer_llm,
     spec_llm,
 )
@@ -58,25 +57,100 @@ async def llm_with_retry(
     wait_s: float = 30.0,
     project_id: str | None = None,
 ):
-    """Rate-limit-aware LLM call: the SDK backs off on 429s, but on free tiers
-    a parallel scene burst can still exhaust retries — wait and try again.
-    If the primary Groq key keeps failing, retry on the backup key."""
-    from app.agents.llm import _backup_groq
+    """Rate-limit-aware LLM call that also survives Groq free-tier daily caps.
 
+    Requests rotate round-robin across every configured Groq key so no single
+    key drains first; a key that hits a rate cap is marked dead for the rest of
+    the request and later attempts move onto the remaining key(s). When every
+    Groq key is capped on its daily quota the request escalates to the fallback
+    model on a still-live key, then to the AgentRouter before giving up."""
+    from app.agents.llm import (
+        _CODER_MAX_TOKENS,
+        _GROQ_REQUEST_CAP,
+        _GROQ_REQUEST_MARGIN,
+        _fit_to_budget,
+        _groq,
+        _groq_keys,
+        _is_groq_chat,
+        _is_oversized_request,
+        _next_groq_key,
+        tpd_router_llm,
+        with_groq_key,
+    )
+
+    settings = get_settings()
     last_err: Exception | None = None
     model = _model_name(llm)
-    temperature = getattr(llm, "temperature", 0.3)
-    backup_llm: Any = None
-    used_backup = False
+    max_tokens = getattr(llm, "max_tokens", None) or _CODER_MAX_TOKENS
+    groq = _is_groq_chat(llm)
+    dead_keys: set[str] = set()
+    used_fallback_model = False
+    used_router = False
+
+    def _record(result, *, note: str | None = None):
+        _record_call(
+            model=model, result=result,
+            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
+            project_id=project_id, note=note,
+        )
+
+    async def _invoke(client, *, note: str | None = None):
+        result = await client.ainvoke(messages)
+        _record(result, note=note)
+        return result
+
+    async def _daily_cap_last_resorts():
+        """Fallback model on a live Groq key, then AgentRouter, when every Groq
+        key refused the request on its daily token cap. Returns the response or
+        None when nothing worked."""
+        nonlocal used_fallback_model, used_router, last_err
+        if not used_fallback_model and model != settings.fallback_model:
+            used_fallback_model = True
+            order = [k for k in _groq_keys() if k not in dead_keys] + [
+                k for k in _groq_keys() if k in dead_keys
+            ]
+            for key in order:
+                fb = _groq(
+                    settings.fallback_model, 0.3, api_key=key, max_tokens=_CODER_MAX_TOKENS
+                )
+                logger.warning(
+                    "model %s hit its daily token cap on every key; trying fallback model %s",
+                    model, settings.fallback_model,
+                )
+                try:
+                    return await _invoke(fb, note="tpd-fallback")
+                except Exception as fallback_error:  # noqa: BLE001
+                    last_err = fallback_error
+                    logger.warning(
+                        "fallback model %s also failed: %s", settings.fallback_model, fallback_error
+                    )
+        if not used_router:
+            router = tpd_router_llm(max_tokens=max_tokens)
+            if router is not None:
+                used_router = True
+                logger.warning(
+                    "every Groq key is daily-capped; trying AgentRouter last resort"
+                )
+                try:
+                    return await _invoke(router, note="tpd-router")
+                except Exception as router_error:  # noqa: BLE001
+                    last_err = router_error
+                    logger.warning("AgentRouter last resort also failed: %s", router_error)
+        return None
+
     for i in range(attempts):
         start = asyncio.get_event_loop().time()
+        key: str | None = None
         try:
-            result = await llm.ainvoke(messages)
-            _record_call(
-                model=model, result=result,
-                latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                project_id=project_id,
-            )
+            if groq:
+                key = _next_groq_key(exclude=frozenset(dead_keys))
+                if key is None:
+                    # Every key was already refused earlier in this request.
+                    raise RuntimeError("no Groq key available for this request")
+                result = await _invoke(with_groq_key(llm, key))
+            else:
+                # Non-Groq client (e.g. a router ChatOpenAI with its own quota).
+                result = await _invoke(llm)
             return result
         except Exception as e:  # noqa: BLE001
             last_err = e
@@ -85,16 +159,11 @@ async def llm_with_retry(
             # rate_limit_exceeded, so this MUST be checked before the generic
             # rate-limit wait below — otherwise we burn minutes resubmitting
             # identical over-cap bytes. Shrink the payload and retry now.
-            from app.agents.llm import (
-                _GROQ_REQUEST_CAP,
-                _GROQ_REQUEST_MARGIN,
-                _is_oversized_request,
-            )
-
-            if _is_oversized_request(e) and i < attempts - 1:
-                mt = getattr(llm, "max_tokens", None) or _CODER_MAX_TOKENS
-                ceiling = max(256, _GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - mt - 800 * (i + 1))
-                refit = _fit_to_budget(messages, mt, max_input_tokens=ceiling)
+            if _is_oversized_request(e) and groq and i < attempts - 1:
+                ceiling = max(
+                    256, _GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - max_tokens - 800 * (i + 1)
+                )
+                refit = _fit_to_budget(messages, max_tokens, max_input_tokens=ceiling)
                 if refit != messages:
                     logger.warning(
                         "request oversized (attempt %s/%s); refitting payload to ~%s input tokens",
@@ -102,62 +171,38 @@ async def llm_with_retry(
                     )
                     messages = refit
                     continue
-            # A daily cap will not recover during this request. Retrying it
-            # only delays the fallback and consumes another provider call.
-            if "tokens per day" in message or "tpd" in message:
-                settings = get_settings()
-                if backup_llm is None:
-                    backup_llm = _backup_groq(model, temperature)
-                if not used_backup and backup_llm is not None:
-                    logger.warning("primary key hit daily token cap; retrying on backup Groq key")
-                    used_backup = True
-                    try:
-                        result = await backup_llm.ainvoke(messages)
-                        _record_call(
-                            model=model, result=result,
-                            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                            project_id=project_id, note="key-backup",
-                        )
-                        return result
-                    except Exception as backup_error:  # noqa: BLE001
-                        last_err = backup_error
-                if model != settings.fallback_model:
+            rate_hit = (
+                "tokens per day" in message
+                or "tpd" in message
+                or "rate_limit" in message
+                or "rate limit" in message
+            )
+            is_tpd = "tokens per day" in message or "tpd" in message
+            if groq and key is not None and rate_hit:
+                dead_keys.add(key)
+                logger.warning(
+                    "Groq key refused %s (attempt %s/%s); rotating off it",
+                    model, i + 1, attempts,
+                )
+            live = [k for k in _groq_keys() if k not in dead_keys]
+            if (not groq or not live) and rate_hit:
+                if not is_tpd and i < attempts - 1:
+                    # Transient TPM-style limit on every key: wait and retry.
                     logger.warning(
-                        "primary model hit daily token cap; switching to fallback model %s",
-                        settings.fallback_model,
+                        "rate limited on every key, waiting %ss (attempt %s/%s)",
+                        wait_s, i + 1, attempts,
                     )
-                    if messages:
-                        from app.agents.llm import _fit_to_budget, _CODER_MAX_TOKENS
-                        fallback = fallback_llm()
-                        fallback_msgs = _fit_to_budget(messages, _CODER_MAX_TOKENS)
-                        result = await fallback.ainvoke(fallback_msgs)
-                        _record_call(
-                            model=_model_name(fallback), result=result,
-                            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                            project_id=project_id, note="tpd-fallback",
-                        )
+                    await asyncio.sleep(wait_s)
+                    dead_keys.clear()
+                    continue
+                if is_tpd:
+                    result = await _daily_cap_last_resorts()
+                    if result is not None:
                         return result
                 raise
-            if ("rate_limit" in message or "rate limit" in message) and i < attempts - 1:
-                logger.warning("rate limited, waiting %ss (attempt %s/%s)", wait_s, i + 1, attempts)
-                await asyncio.sleep(wait_s)
-            else:
-                if backup_llm is None:
-                    backup_llm = _backup_groq(model, temperature)
-                if not used_backup and backup_llm is not None:
-                    logger.warning("primary key rate-limited; retrying on backup Groq key")
-                    used_backup = True
-                    try:
-                        result = await backup_llm.ainvoke(messages)
-                        _record_call(
-                            model=model, result=result,
-                            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                            project_id=project_id, note="key-backup",
-                        )
-                        return result
-                    except Exception as backup_error:  # noqa: BLE001
-                        last_err = backup_error
-                raise
+            if i < attempts - 1:
+                continue
+            raise
     raise last_err  # type: ignore[misc]
 
 
@@ -189,6 +234,7 @@ class SceneState(TypedDict):
     qa_attempts: int
     qa_exhausted: bool
     context: str
+    recent_specs: str  # raw spec_json of the last delivered scenes, for cross-scene continuity
     spec_json: str | None
     treatment_md: str | None
 
@@ -284,6 +330,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
         state.get("audio_duration"),
         state.get("context") or "",
         muted=state.get("muted", False),
+        recent_specs=state.get("recent_specs") or "",
     )
     # Inject verified reference data if the topic matches a known entry
     _ref = lookup_reference(state["title"], state["narration"], state.get("visual_description") or "")
@@ -475,6 +522,7 @@ async def generate_code(state: SceneState, feedback: str = "") -> dict[str, Any]
         state.get("audio_duration"),
         state.get("context") or "",
         muted=state.get("muted", False),
+        recent_specs=state.get("recent_specs") or "",
     )
     # Inject verified reference data if the topic matches a known entry
     _ref = lookup_reference(state["title"], state["narration"], state.get("visual_description") or "")
@@ -760,6 +808,7 @@ async def run_scene(
     visual_description: str,
     context: str = "",
     project_topic: str = "",
+    recent_specs: str = "",
     on_update: Callable[[dict], Awaitable[None]] | None = None,
 ) -> tuple[SceneResult, list[dict]]:
     """Run the scene pipeline. Returns (result, step_events)."""
@@ -772,6 +821,7 @@ async def run_scene(
         "narration": narration,
         "visual_description": visual_description,
         "context": context,
+        "recent_specs": recent_specs,
         "project_topic": project_topic,
         "audio_path": None,
         "audio_duration": None,

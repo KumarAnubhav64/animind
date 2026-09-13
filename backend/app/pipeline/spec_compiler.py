@@ -10,6 +10,7 @@ import math
 import textwrap
 from pathlib import Path
 
+from app.pipeline.renderer import LAYOUT_HELPERS_SOURCE
 from app.schemas.spec import LayoutRegion, SceneLayout, SceneSpec, SpecAction
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent.parent / "assets"
@@ -727,36 +728,8 @@ class SpecCompiler:
             "from manim import *\n"
             "from math import sin, cos, tan, exp, log, sqrt, pi\n"
             "e = exp(1)\n\n\n"
-            "def _fit(m, max_width, max_height, fill=False):\n"
-            "    if m.width > max_width:\n"
-            "        m.scale_to_fit_width(max_width)\n"
-            "    if m.height > max_height:\n"
-            "        m.scale_to_fit_height(max_height)\n"
-            "    if fill:\n"
-            "        s = min(max_width / m.width, max_height / m.height)\n"
-            "        if s > 1.0:\n"
-            "            m.scale(s)\n"
-            "    return m\n\n\n"
-            "def _keep_in_frame(m):\n"
-            "    left, right, bottom, top = -6.75, 6.75, -2.5, 2.1\n"
-            "    dx = left - m.get_left()[0] if m.get_left()[0] < left else 0\n"
-            "    if m.get_right()[0] + dx > right:\n"
-            "        dx += right - (m.get_right()[0] + dx)\n"
-            "    dy = bottom - m.get_bottom()[1] if m.get_bottom()[1] < bottom else 0\n"
-            "    if m.get_top()[1] + dy > top:\n"
-            "        dy += top - (m.get_top()[1] + dy)\n"
-            "    m.shift([dx, dy, 0])\n"
-            "    return m\n\n\n"
-            "def link(a, b, color=GREY_B):\n"
-            "    ca, cb = a.get_center(), b.get_center()\n"
-            "    if abs(cb[0] - ca[0]) >= abs(cb[1] - ca[1]):\n"
-            "        right = cb[0] > ca[0]\n"
-            "        return Arrow(a.get_edge_center(RIGHT if right else LEFT), "
-            "b.get_edge_center(LEFT if right else RIGHT), buff=0.15, stroke_width=3, color=color)\n"
-            "    up = cb[1] > ca[1]\n"
-            "    return Arrow(a.get_edge_center(UP if up else DOWN), "
-            "b.get_edge_center(DOWN if up else UP), buff=0.15, stroke_width=3, color=color)\n\n\n"
-            f"class VideoScene({scene_class}):\n"
+            + LAYOUT_HELPERS_SOURCE
+            + f"class VideoScene({scene_class}):\n"
             "    def construct(self):\n"
             f"{camera_init}"
             f"{body}\n"

@@ -12,13 +12,12 @@ from app.config import get_settings
 from app.db import init_db, message_repo, project_repo, scene_repo
 from app.pipeline.events import history, subscribe, unsubscribe
 from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, SceneOut, SceneUpdate
-from app.services import production_service
+from app.services import job_manager, production_service
 from app.services.storyboard_service import create_project as persist_project
 from app.services.storyboard_service import generate_storyboard
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("animind")
-_active_projects: set[str] = set()
 
 app = FastAPI(title="AniMind", version="0.1.0")
 
@@ -82,17 +81,11 @@ async def get_project(project_id: str):
 async def produce(project_id: str):
     if project_repo.get(project_id) is None:
         raise HTTPException(404, "Project not found")
-    if project_id in _active_projects:
-        raise HTTPException(409, "Project production is already running")
-    _active_projects.add(project_id)
-
-    async def run():
-        try:
-            await production_service.produce_project(project_id)
-        finally:
-            _active_projects.discard(project_id)
-
-    asyncio.create_task(run())
+    # One job at a time: any currently running job (this project or another)
+    # is purged and this request becomes the only active production job.
+    await job_manager.run_exclusive(
+        project_id, production_service.produce_project(project_id)
+    )
     return {"started": True}
 
 
@@ -101,17 +94,9 @@ async def regenerate(scene_id: str):
     scene = scene_repo.get(scene_id)
     if scene is None:
         raise HTTPException(404, "Scene not found")
-    if scene.project_id in _active_projects:
-        raise HTTPException(409, "Project production is already running")
-    _active_projects.add(scene.project_id)
-
-    async def run():
-        try:
-            await production_service.regenerate_scene(scene.project_id, scene_id)
-        finally:
-            _active_projects.discard(scene.project_id)
-
-    asyncio.create_task(run())
+    await job_manager.run_exclusive(
+        scene.project_id, production_service.regenerate_scene(scene.project_id, scene_id)
+    )
     return {"started": True}
 
 
@@ -123,7 +108,7 @@ async def update_scene(scene_id: str, req: SceneUpdate):
     current = scene_repo.get(scene_id)
     if current is None:
         raise HTTPException(404, "Scene not found")
-    if current.project_id in _active_projects:
+    if job_manager.is_busy(current.project_id):
         raise HTTPException(409, "Cannot edit a project while production is running")
     scene = scene_repo.update(scene_id, **fields)
     if scene is None:
@@ -269,20 +254,12 @@ async def send_message(project_id: str, req: MessageCreate):
     project = project_repo.get(project_id)
     if project is None:
         raise HTTPException(404, "Project not found")
-    if project_id in _active_projects:
-        raise HTTPException(409, "Project production is already running")
-    # Persist the user message
+    # Persist the user message, then start a fresh production run. A newer
+    # message supersedes any job still running on this or any other project.
     message_repo.create(project_id=project_id, role="user", content=req.content)
-    # Trigger production
-    _active_projects.add(project_id)
-
-    async def run():
-        try:
-            await production_service.produce_project(project_id)
-        finally:
-            _active_projects.discard(project_id)
-
-    asyncio.create_task(run())
+    await job_manager.run_exclusive(
+        project_id, production_service.produce_project(project_id)
+    )
     # Return the user message; assistant messages are added during pipeline
     msgs = message_repo.list_for_project(project_id)
     return MessageOut(**msgs[-1].to_dict())

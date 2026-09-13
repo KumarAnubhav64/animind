@@ -154,6 +154,48 @@ class VideoScene(Scene):
 Lesson: drive EVERYTHING from one ValueTracker; nothing is hand-positioned, so
 rotation and tracing stay perfectly in sync. Chains of related moving parts
 belong in a single always_redraw that returns a VGroup.
+
+Rotating vectors chained head-to-tail (phasors): each arrow spins at its own
+speed and starts where the previous one ends, so the tip is their SUM. Rebuild
+the whole chain in ONE always_redraw every frame:
+
+```python
+from manim import *
+
+class VideoScene(Scene):
+    def construct(self):
+        self.camera.background_color = "#1c1c1c"
+        title = Text("Adding Spinning Arrows", font_size=44).to_edge(UP, buff=0.4)
+        self.play(Write(title), run_time=2)
+        origin = np.array([-3.0, -0.15, 0])
+        # (length, angular speed, color): each arrow spins at its own rate
+        parts = [(1.2, 1.0, BLUE), (0.7, -2.0, GREEN), (0.35, 3.0, YELLOW)]
+        t = ValueTracker(0.0)
+
+        def get_chain():
+            group = VGroup()
+            anchor = origin
+            for length, speed, color in parts:
+                ang = speed * t.get_value()
+                end = anchor + np.array([np.cos(ang), np.sin(ang), 0]) * length
+                group.add(Arrow(anchor, end, buff=0, color=color))
+                anchor = end
+            return group
+
+        def get_tip_dot():
+            pt = origin
+            for length, speed, _ in parts:
+                ang = speed * t.get_value()
+                pt = pt + np.array([np.cos(ang), np.sin(ang), 0]) * length
+            return Dot(pt, color=RED, radius=0.1)
+
+        self.add(always_redraw(get_chain), always_redraw(get_tip_dot))
+        self.play(t.animate.set_value(TAU * 2), run_time=10, rate_func=linear)
+        self.wait(1)
+```
+Lesson: in a head-to-tail chain every part's position depends on the parts
+before it, so rebuild the WHOLE chain in one always_redraw driven by a single
+tracker; trace the tip's path by sampling it over time, as in the first example.
 """
 
 QUALITY_PATTERNS = """\
@@ -229,6 +271,7 @@ def coder_user_prompt(
     audio_duration_s: float | None,
     context: str = "",
     muted: bool = False,
+    recent_specs: str = "",
 ) -> str:
     duration_line = (
         f"Narration audio duration: {audio_duration_s:.1f} seconds."
@@ -249,6 +292,16 @@ def coder_user_prompt(
         if context
         else ""
     )
+    recent_note = (
+        "\nMOST RECENT SCENE SPEC(S) below — the raw specs of the scene(s) that ran "
+        "immediately before this one. Each scene renders into its own fresh Manim "
+        "video, so RE-CREATE any object that continues across the cut with the SAME "
+        "id naming, colors, and layout as these specs; do not restyle a concept the "
+        "audience already met.\n"
+        f"{recent_specs}\n"
+        if recent_specs
+        else ""
+    )
     return (
         f"Scene title: {title}\n\n"
         f"Voiceover narration (this will be spoken over your animation):\n{narration}\n\n"
@@ -256,5 +309,6 @@ def coder_user_prompt(
         f"{duration_line}\n\n"
         f"{muted_note}"
         f"{continuity}"
+        f"{recent_note}"
         "Generate the complete Manim Python file now."
     )

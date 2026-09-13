@@ -53,6 +53,16 @@ def project_artifacts_ready(project_id: str) -> bool:
 def reconcile_ready_projects():
     """Invalidate legacy/partial rows produced before strict publication checks."""
     for project in project_repo.list():
+        if project.status in ("producing", "stitching"):
+            # A crashed/restarted server can strand a project mid-production.
+            # Since nothing is running anymore, return it to a runnable state.
+            project_repo.update(
+                project.id,
+                status="drafting",
+                error="Interrupted by a service restart; press Render to resume.",
+                final_video_path=None,
+            )
+            continue
         if project.status != "ready":
             continue
         final_path = Path(project.final_video_path) if project.final_video_path else None
@@ -183,6 +193,52 @@ async def _prior_scene_context(project_id: str, before_idx: int) -> str:
     return await summarize(joined, max_chars=1500)
 
 
+def _compact_spec(spec_json: str, max_chars: int = 2600) -> str:
+    """Re-serialize a scene spec as compact single-line JSON, truncated safely."""
+    spec_json = (spec_json or "").strip()
+    if not spec_json:
+        return ""
+    try:
+        from app.schemas.spec import SceneSpec
+
+        compact = SceneSpec.model_validate_json(spec_json).model_dump_json()
+    except Exception:  # noqa: BLE001
+        compact = spec_json.replace("\n", " ").replace("\r", " ")
+    if len(compact) <= max_chars:
+        return compact
+    return compact[: max_chars - 60] + "\n…[spec truncated for token budget]"
+
+
+def _recent_specs_text(
+    scenes: list, window: int = 2, max_spec_chars: int = 2600
+) -> str:
+    """Raw spec_json of the last `window` scenes (by idx) that carry a spec.
+
+    Pure helper so it is testable without a database. Returns a labeled block
+    per scene, oldest first, that the next scene's generator can continue from.
+    """
+    with_spec = [s for s in scenes if s.spec_json]
+    if not with_spec:
+        return ""
+    ordered = sorted(with_spec, key=lambda s: s.idx)
+    blocks = []
+    for s in ordered[-window:]:
+        spec = _compact_spec(s.spec_json, max_spec_chars)
+        blocks.append(f'Scene {s.idx + 1} — "{s.title}" (spec JSON):\n{spec}')
+    return "\n\n".join(blocks)
+
+
+def _recent_specs_context(project_id: str, before_idx: int, window: int = 2) -> str:
+    """Raw specs of the delivered scenes right before `before_idx`, for the next
+    scene's generator to continue from."""
+    prior = [
+        scene
+        for scene in scene_repo.list_for_project(project_id)
+        if scene.idx < before_idx and scene.status == "ready"
+    ]
+    return _recent_specs_text(prior, window=window)
+
+
 def _reset_scene(scene: Scene):
     scene_repo.update(
         scene.id,
@@ -211,6 +267,7 @@ async def _produce_sequential(
 
     results: dict[int, bool] = {}
     context_parts: list[str] = []
+    spec_window = get_settings().continuity_recent_specs
     for scene in scenes:
         if scene.idx < start_idx:
             fresh = scene_repo.get(scene.id)
@@ -222,7 +279,9 @@ async def _produce_sequential(
         context_raw = "\n\n".join(context_parts)
         # Compress the accumulated context so later scenes don't blow the budget
         context = await summarize(context_raw, max_chars=1500) if len(context_raw) > 1500 else context_raw
-        ok = await produce_scene(scene, context=context)
+        # Raw specs of the last delivered scenes: the generator continues from these.
+        recent_specs = _recent_specs_context(scene.project_id, scene.idx, window=spec_window)
+        ok = await produce_scene(scene, context=context, recent_specs=recent_specs)
         results[scene.idx] = ok
         fresh = scene_repo.get(scene.id)
         if ok and fresh and fresh.status == "ready":
@@ -237,7 +296,9 @@ async def _produce_sequential(
     return results
 
 
-async def produce_scene(scene: Scene, context: str = "") -> bool:
+async def produce_scene(
+    scene: Scene, context: str = "", recent_specs: str = ""
+) -> bool:
     """Run the LangGraph scene pipeline for one scene and persist results."""
     _reset_scene(scene)
     scene_repo.update(
@@ -296,6 +357,7 @@ async def produce_scene(scene: Scene, context: str = "") -> bool:
             scene.visual_description or "",
             context=context,
             project_topic=project_topic,
+            recent_specs=recent_specs,
             on_update=on_update,
         )
     except Exception as e:  # noqa: BLE001

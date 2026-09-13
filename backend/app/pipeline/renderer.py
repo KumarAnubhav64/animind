@@ -19,6 +19,58 @@ _PLACEMENT_METHODS = {"move_to", "next_to", "shift", "align_to", "to_edge", "to_
 _KEEP_HELPER = "_keep_in_frame"
 _FIT_HELPER = "_fit"
 
+# Layout helper functions: emitted verbatim in the spec-compiler prelude AND
+# injected into raw LLM code that references them. HOUSE_STYLE teaches
+# `_fit`/`_keep_in_frame` and validate_visual_code polices their misuse, so
+# raw code that calls them must actually have definitions at render time —
+# without injection the raw path NameErrors.
+LAYOUT_HELPERS_SOURCE = (
+    "def _fit(m, max_width, max_height, fill=False):\n"
+    "    if m.width > max_width:\n"
+    "        m.scale_to_fit_width(max_width)\n"
+    "    if m.height > max_height:\n"
+    "        m.scale_to_fit_height(max_height)\n"
+    "    if fill:\n"
+    "        s = min(max_width / m.width, max_height / m.height)\n"
+    "        if s > 1.0:\n"
+    "            m.scale(s)\n"
+    "    return m\n\n\n"
+    "def _keep_in_frame(m):\n"
+    "    left, right, bottom, top = -6.75, 6.75, -2.5, 2.1\n"
+    "    dx = left - m.get_left()[0] if m.get_left()[0] < left else 0\n"
+    "    if m.get_right()[0] + dx > right:\n"
+    "        dx += right - (m.get_right()[0] + dx)\n"
+    "    dy = bottom - m.get_bottom()[1] if m.get_bottom()[1] < bottom else 0\n"
+    "    if m.get_top()[1] + dy > top:\n"
+    "        dy += top - (m.get_top()[1] + dy)\n"
+    "    m.shift([dx, dy, 0])\n"
+    "    return m\n\n\n"
+    "def link(a, b, color=GREY_B):\n"
+    "    ca, cb = a.get_center(), b.get_center()\n"
+    "    if abs(cb[0] - ca[0]) >= abs(cb[1] - ca[1]):\n"
+    "        right = cb[0] > ca[0]\n"
+    "        return Arrow(a.get_edge_center(RIGHT if right else LEFT), "
+    "b.get_edge_center(LEFT if right else RIGHT), buff=0.15, stroke_width=3, color=color)\n"
+    "    up = cb[1] > ca[1]\n"
+    "    return Arrow(a.get_edge_center(UP if up else DOWN), "
+    "b.get_edge_center(DOWN if up else UP), buff=0.15, stroke_width=3, color=color)\n\n\n"
+)
+
+_HELPER_NAMES = ("_fit", _KEEP_HELPER, "link")
+
+
+def _inject_layout_helpers(code: str) -> str:
+    """Prepend the layout helper definitions when code references them
+    without defining them. Spec-compiled code ships its own copies, so it
+    passes through untouched (idempotent)."""
+    needed = [
+        name for name in _HELPER_NAMES
+        if f"{name}(" in code and f"def {name}(" not in code
+    ]
+    if not needed:
+        return code
+    return LAYOUT_HELPERS_SOURCE + code
+
 
 def _ensure_moving_camera(code: str) -> str:
     """`self.camera.frame` exists only on MovingCameraScene; on a plain Scene
@@ -33,13 +85,14 @@ def _ensure_moving_camera(code: str) -> str:
 
 def normalize_manim_code(code: str) -> str:
     """Apply deterministic compatibility fixes before invoking Manim CE."""
-    return _ensure_moving_camera(
+    code = _inject_layout_helpers(
         code.replace("set_start_and_end_points(", "put_start_and_end_on(")
         .replace("UP.rotate(", "rotate_vector(UP, ")
         .replace("DOWN.rotate(", "rotate_vector(DOWN, ")
         .replace("LEFT.rotate(", "rotate_vector(LEFT, ")
         .replace("RIGHT.rotate(", "rotate_vector(RIGHT, ")
     )
+    return _ensure_moving_camera(code)
 
 
 def preflight_visual_code(code: str) -> str | None:
