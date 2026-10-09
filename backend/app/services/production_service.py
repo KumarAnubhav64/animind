@@ -418,6 +418,43 @@ def _workflow_message(node: str, update: dict) -> str:
     return f"{message} {error}" if error else message
 
 
+async def _wait_for_storyboard(project_id: str, timeout_s: float = 240.0) -> list[Scene]:
+    """Block until the background storyboard task has written this project's
+    scenes. Storyboard generation starts at project creation; producing before
+    it finishes used to race ahead with zero scenes and fail at restitch with
+    a confusing 'Cannot publish final video' error. Raises when the storyboard
+    itself failed or the wait times out."""
+    deadline = asyncio.get_event_loop().time() + timeout_s
+    announced = False
+    while asyncio.get_event_loop().time() < deadline:
+        scenes = sorted(scene_repo.list_for_project(project_id), key=lambda s: s.idx)
+        if scenes:
+            return scenes
+        project = project_repo.get(project_id)
+        if project is None:
+            raise RuntimeError(f"project {project_id} not found")
+        if project.status == "failed":
+            raise RuntimeError(
+                f"storyboard failed: {project.error or 'unknown error'}"
+            )
+        if not announced:
+            announced = True
+            await publish(
+                project_id,
+                {
+                    "type": "workflow",
+                    "agent": "Orchestrator",
+                    "node": "wait_storyboard",
+                    "message": "Waiting for the storyboard to finish planning scenes...",
+                    "details": {},
+                },
+            )
+        await asyncio.sleep(1.0)
+    raise RuntimeError(
+        "timed out waiting for the storyboard to finish planning scenes"
+    )
+
+
 async def produce_project(project_id: str):
     """Produce all scenes, then stitch. Sequential mode rolls each finished
     scene's spec forward as context so later scenes stay consistent."""
@@ -432,7 +469,7 @@ async def produce_project(project_id: str):
         )
         await publish(project_id, {"type": "project", "status": "producing"})
 
-        scenes = sorted(scene_repo.list_for_project(project_id), key=lambda s: s.idx)
+        scenes = await _wait_for_storyboard(project_id)
         _reset_scenes(scenes)
 
         if settings.sequential_scenes:

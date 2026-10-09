@@ -6,6 +6,13 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# Area keys the compiler resolves natively; a custom region name containing
+# one of these as a substring still lands in that area's anchor box.
+_AREA_KEYWORDS = (
+    "top_left", "top_right", "bottom_left", "bottom_right",
+    "top", "bottom", "left", "right", "center",
+)
+
 
 class LayoutRegion(BaseModel):
     """A named spatial region in the scene with explicit coordinates."""
@@ -152,6 +159,23 @@ class SceneSpec(BaseModel):
                 # track ids defined by transform (it changes an existing object)
                 if op == "transform" and action.id:
                     defined.add(action.id)
+        # Region references must resolve: either a layout-defined name, a bare
+        # area key, or a custom name carrying an area keyword (the compiler
+        # keyword-matches those). Anything else silently lands in center.
+        if self.layout and self.layout.regions:
+            named = {r.name.strip().lower() for r in self.layout.regions if r.name}
+            for bi, beat in enumerate(self.beats):
+                for ai, action in enumerate(beat.actions):
+                    ref = (action.region or "").strip().lower()
+                    if not ref or ref in named or ref in _AREA_KEYWORDS:
+                        continue
+                    if any(k in ref for k in _AREA_KEYWORDS):
+                        continue
+                    issues.append(
+                        f"beat {bi + 1} action {ai + 1}: region '{action.region}' is not "
+                        f"defined in layout.regions — add a region with that name (with an "
+                        f"area and at:[x,y]) or use a known area (left/right/center/top/bottom)"
+                    )
         return issues
 
     def dump_clean_json(self, indent: int | None = None) -> str:

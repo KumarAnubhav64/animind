@@ -311,3 +311,70 @@ def test_derive_layout_keeps_existing_layout_untouched():
         beats=[{"description": "b", "actions": [{"op": "set_title", "text": "T"}]}],
     )
     assert derive_layout(spec) is spec  # returned unchanged when regions exist
+
+
+def test_validate_ids_flags_region_name_missing_from_layout():
+    """A custom region name the layout never defined (and carrying no area
+    keyword) is flagged so the specgen retry loop fixes the layout."""
+    spec = _spec_with_regions(
+        "Missing region",
+        [
+            {"op": "set_title", "text": "Missing region"},
+            {"op": "add_shape", "id": "hero", "shape": "circle", "color": "red", "region": "circle_area"},
+        ],
+    )
+    issues = spec.validate_ids()
+    assert any("circle_area" in iss and "layout.regions" in iss for iss in issues)
+
+
+def test_validate_ids_accepts_defined_names_area_keys_and_keywords():
+    spec = _spec_with_regions(
+        "OK regions",
+        [
+            {"op": "set_title", "text": "OK regions"},
+            {"op": "add_shape", "id": "a", "shape": "circle", "color": "red", "region": "left_area"},
+            {"op": "add_shape", "id": "b", "shape": "dot", "color": "blue", "region": "bottom"},
+            {"op": "add_shape", "id": "c", "shape": "dot", "color": "green", "region": "left_panel"},
+        ],
+    )
+    assert spec.validate_ids() == []
+
+
+def test_validate_ids_skips_region_check_when_layout_absent():
+    spec = SceneSpec(
+        title="No layout",
+        beats=[
+            {
+                "description": "b",
+                "actions": [
+                    {"op": "set_title", "text": "T"},
+                    {"op": "add_shape", "id": "a", "shape": "circle", "color": "red", "region": "circle_area"},
+                ],
+            }
+        ],
+    )
+    # derive_layout buckets these deterministically; no validation issue.
+    assert spec.validate_ids() == []
+
+
+def test_compiler_keyword_region_name_resolves_to_area_anchor():
+    """An undefined custom name carrying an area keyword ("left_panel") lands
+    in that area's REGIONS anchor, not the center pile-up."""
+    from app.pipeline.spec_compiler import compile_spec
+
+    spec = SceneSpec(
+        title="Keyword fallback",
+        beats=[
+            {
+                "description": "Keyword-named regions",
+                "actions": [
+                    {"op": "set_title", "text": "Keyword fallback"},
+                    {"op": "add_shape", "id": "obj", "shape": "circle", "color": "red", "region": "left_panel"},
+                    {"op": "add_shape", "id": "other", "shape": "square", "color": "blue", "region": "right_panel"},
+                    {"op": "add_text", "id": "note", "text": "side by side", "region": "bottom_strip"},
+                ],
+            }
+        ],
+    )
+    code = compile_spec(spec, 8.0)
+    assert "m_obj.move_to([-3.40, -0.40, 0])" in code

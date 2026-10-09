@@ -144,7 +144,9 @@ class SpecCompiler:
         """Resolve a region reference to a placement box.
 
         Priority: (1) a named region from the spec's layout blueprint, (2) a
-        REGIONS area key, (3) the center default. This is what makes the spec
+        REGIONS area key, (3) keyword match — a custom name like "left_panel"
+        or "bottom_caption" still lands in that AREA's anchor box rather than
+        piling into center, (4) the center default. This is what makes the spec
         layout authoritative — objects that reference a named region land in
         THAT region's coordinates instead of defaulting to center."""
         ref = (region_ref or "center").strip().lower()
@@ -152,7 +154,7 @@ class SpecCompiler:
             return self.layout_boxes[ref]
         if ref in REGIONS:
             return REGIONS[ref]
-        return REGIONS["center"]
+        return REGIONS[_resolve_area(ref)]
 
     def emit(self, line: str, run_time: float = 0.0):
         self.lines.append("        " + line)
