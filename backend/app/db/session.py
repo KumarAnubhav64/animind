@@ -1,3 +1,7 @@
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -53,27 +57,46 @@ def make_session() -> Session:
     return get_session_factory()()
 
 
-def init_db():
-    from app.db.models import Base
+BASELINE_REVISION = "0001_baseline"
 
-    engine = get_engine()
-    Base.metadata.create_all(engine)
+# Columns the pre-Alembic prototype added with ad-hoc ALTERs. A legacy database
+# is brought up to the baseline with these before being stamped.
+_LEGACY_COLUMNS = {
+    "projects": {"visual_ledger": "TEXT", "research_brief": "TEXT"},
+    "scenes": {"spec_json": "TEXT", "qa_warning": "TEXT", "treatment_md": "TEXT"},
+}
 
-    # `create_all` does not add columns to an existing SQLite database. Keep
-    # the small prototype migration here so upgrades do not lose spec context.
-    columns = {column["name"] for column in inspect(engine).get_columns("scenes")}
-    if "spec_json" not in columns:
-        with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE scenes ADD COLUMN spec_json TEXT"))
-    project_columns = {column["name"] for column in inspect(engine).get_columns("projects")}
-    if "visual_ledger" not in project_columns:
-        with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE projects ADD COLUMN visual_ledger TEXT"))
-    if "research_brief" not in project_columns:
-        with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE projects ADD COLUMN research_brief TEXT"))
 
-    columns = {column["name"] for column in inspect(engine).get_columns("scenes")}
-    if "treatment_md" not in columns:
-        with engine.begin() as connection:
-            connection.execute(text("ALTER TABLE scenes ADD COLUMN treatment_md TEXT"))
+def alembic_config() -> Config:
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
+    return config
+
+
+def _adopt_legacy_schema(connection) -> bool:
+    """Patch a pre-Alembic database up to the baseline. True if it was legacy."""
+    from app.db.models import Message
+
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+    if "alembic_version" in tables or "projects" not in tables:
+        return False
+    for table, columns in _LEGACY_COLUMNS.items():
+        if table not in tables:
+            continue
+        existing = {column["name"] for column in inspector.get_columns(table)}
+        for name, ddl in columns.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+    if "messages" not in tables:
+        Message.__table__.create(connection)
+    return True
+
+
+def init_db() -> None:
+    config = alembic_config()
+    with get_engine().begin() as connection:
+        config.attributes["connection"] = connection
+        if _adopt_legacy_schema(connection):
+            command.stamp(config, BASELINE_REVISION)
+        command.upgrade(config, "head")
