@@ -12,6 +12,7 @@ degradation is loud instead of invisible.
 
 import base64
 import logging
+import tempfile
 import time
 
 from pydantic import BaseModel, Field
@@ -207,9 +208,11 @@ async def critique_scene(
         )
     try:
         frame_count = settings.vision_max_frames if router_ok else settings.vision_max_frames_fallback
-        frames = await extract_frames(
-            video_path, count=frame_count, width=settings.vision_frame_width
-        )
+        with tempfile.TemporaryDirectory(prefix="frames_") as frames_dir:
+            frames = await extract_frames(
+                video_path, count=frame_count, width=settings.vision_frame_width, out_dir=frames_dir
+            )
+            frame_urls = [_image_data_url(p) for p in frames]
     except Exception as e:  # noqa: BLE001
         logger.warning("frame extraction failed, skipping critique: %s", e)
         return VisualVerdict(passed=True, issues=[], skipped_reason=f"frame extraction failed: {e}")
@@ -221,9 +224,9 @@ async def critique_scene(
          'Respond with ONLY a JSON object: {"passed": true/false, "issues": ["..."]}. '
          "issues must be empty when passed."}
     ]
-    for i, p in enumerate(frames, start=1):
-        content.append({"type": "text", "text": f"Chronological frame {i} of {len(frames)}:"})
-        content.append({"type": "image_url", "image_url": {"url": _image_data_url(p)}})
+    for i, url in enumerate(frame_urls, start=1):
+        content.append({"type": "text", "text": f"Chronological frame {i} of {len(frame_urls)}:"})
+        content.append({"type": "image_url", "image_url": {"url": url}})
 
     if router_ok:
         verdict = await _critique_with(_vision_llm(), content, settings, is_router=True)

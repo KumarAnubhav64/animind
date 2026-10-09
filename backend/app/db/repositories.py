@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, delete, func, select, update
 
 from app.db.models import Message, Project, Scene
 from app.db.session import make_session
@@ -25,6 +25,17 @@ class ProjectRepository:
             s.add(project)
             s.commit()
         return project
+
+    def delete(self, project_id: str) -> bool:
+        """Delete a project with its scenes and messages in one transaction."""
+        with make_session() as s:
+            if s.get(Project, project_id) is None:
+                return False
+            s.execute(delete(Message).where(Message.project_id == project_id))
+            s.execute(delete(Scene).where(Scene.project_id == project_id))
+            s.execute(delete(Project).where(Project.id == project_id))
+            s.commit()
+            return True
 
     def update(self, project_id: str, **fields) -> Project | None:
         with make_session() as s:

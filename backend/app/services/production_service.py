@@ -404,6 +404,13 @@ async def produce_scene(
         result["status"],
         {"attempts": result["attempts"], "error": result["error"]},
     )
+    if result["status"] == "ready" and result["video_path"]:
+        from app.services.media_cleanup import prune_scene_intermediates
+
+        try:
+            prune_scene_intermediates(Path(result["video_path"]).parent)
+        except OSError:
+            logger.warning("could not prune intermediates for scene %s", scene.id, exc_info=True)
     return result["status"] == "ready"
 
 

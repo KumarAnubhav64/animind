@@ -3,18 +3,19 @@ import json
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 
 from app.config import get_settings
 from app.db import init_db, message_repo, project_repo, scene_repo
-from app.pipeline.events import history, subscribe, unsubscribe
+from app.pipeline.events import forget, history, subscribe, unsubscribe
 from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, ProjectSummary, SceneOut, SceneUpdate
 from app.services import job_manager, production_service
 from app.services.storyboard_service import create_project as persist_project
-from app.services.storyboard_service import start_storyboard
+from app.services.media_cleanup import delete_project_media
+from app.services.storyboard_service import cancel_storyboard, start_storyboard
 from app.storage import resolve_stored
 
 logging.basicConfig(level=logging.INFO)
@@ -77,6 +78,22 @@ async def create_project(req: ProjectCreate):
 @app.get("/api/projects/{project_id}", response_model=ProjectOut)
 async def get_project(project_id: str):
     return _project_out(project_id)
+
+
+@app.delete("/api/projects/{project_id}", status_code=204)
+async def delete_project(project_id: str):
+    if project_repo.get(project_id) is None:
+        raise HTTPException(404, "Project not found")
+    if job_manager.is_busy(project_id):
+        raise HTTPException(409, "Cannot delete a project while production is running")
+    await cancel_storyboard(project_id)
+    project_repo.delete(project_id)
+    forget(project_id)
+    try:
+        await asyncio.to_thread(delete_project_media, project_id)
+    except ValueError:
+        logger.warning("skipped media deletion for unusual project id %r", project_id)
+    return Response(status_code=204)
 
 
 @app.post("/api/projects/{project_id}/produce")

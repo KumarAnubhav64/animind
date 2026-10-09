@@ -25,3 +25,8 @@ async def publish(project_id: str, event: dict):
     _history[project_id].append(event)
     for q in list(_subscribers.get(project_id, ())):
         await q.put(event)
+
+
+def forget(project_id: str) -> None:
+    """Drop a deleted project's event history."""
+    _history.pop(project_id, None)
