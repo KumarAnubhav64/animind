@@ -3,7 +3,7 @@ import json
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
@@ -11,7 +11,7 @@ from sse_starlette.sse import EventSourceResponse
 from app.config import get_settings
 from app.db import init_db, message_repo, project_repo, scene_repo
 from app.pipeline.events import history, subscribe, unsubscribe
-from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, SceneOut, SceneUpdate
+from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, ProjectSummary, SceneOut, SceneUpdate
 from app.services import job_manager, production_service
 from app.services.storyboard_service import create_project as persist_project
 from app.services.storyboard_service import start_storyboard
@@ -58,10 +58,11 @@ def _project_out(project_id: str) -> ProjectOut:
 # ---------------------------------------------------------------- projects
 
 
-@app.get("/api/projects", response_model=list[ProjectOut])
-async def list_projects():
-    projects = project_repo.list()
-    return [_project_out(p.id) for p in projects]
+@app.get("/api/projects", response_model=list[ProjectSummary])
+def list_projects(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    # Plain `def`: FastAPI runs it in the threadpool, so the blocking DB call
+    # never stalls the event loop (and the SSE streams on it).
+    return project_repo.list_summaries(limit=limit, offset=offset)
 
 
 @app.post("/api/projects", response_model=ProjectOut)

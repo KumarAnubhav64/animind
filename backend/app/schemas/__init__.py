@@ -87,6 +87,15 @@ class ProjectOut(BaseModel):
     scenes: list[SceneOut] = Field(default_factory=list)
 
 
+class ProjectSummary(BaseModel):
+    id: str
+    topic: str
+    status: ProjectStatus
+    created_at: str | None = None
+    scene_count: int = 0
+    ready_count: int = 0
+
+
 def new_id() -> str:
     return uuid.uuid4().hex[:12]
 

@@ -1,6 +1,8 @@
 """Repository layer: all SQL lives here. Services never touch sessions directly."""
 
-from sqlalchemy import select, update
+from __future__ import annotations
+
+from sqlalchemy import case, func, select, update
 
 from app.db.models import Message, Project, Scene
 from app.db.session import make_session
@@ -33,6 +35,29 @@ class ProjectRepository:
                 setattr(project, k, v)
             s.commit()
             return project
+
+    def list_summaries(self, limit: int = 50, offset: int = 0) -> list[dict]:
+        ready = func.coalesce(func.sum(case((Scene.status == "ready", 1), else_=0)), 0)
+        stmt = (
+            select(Project.id, Project.topic, Project.status, Project.created_at, func.count(Scene.id), ready)
+            .outerjoin(Scene, Scene.project_id == Project.id)
+            .group_by(Project.id)
+            .order_by(Project.created_at.desc(), Project.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        with make_session() as s:
+            return [
+                {
+                    "id": pid,
+                    "topic": topic,
+                    "status": status,
+                    "created_at": created.isoformat() if created else None,
+                    "scene_count": scene_count,
+                    "ready_count": int(ready_count),
+                }
+                for pid, topic, status, created, scene_count, ready_count in s.execute(stmt)
+            ]
 
 
 class SceneRepository:
