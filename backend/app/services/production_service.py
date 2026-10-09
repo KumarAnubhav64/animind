@@ -52,7 +52,10 @@ def project_artifacts_ready(project_id: str) -> bool:
 
 
 def reconcile_ready_projects():
-    """Invalidate legacy/partial rows produced before strict publication checks."""
+    """Startup repair: nothing is running yet, so in-flight state is stale."""
+    from app.services.media_cleanup import sweep_temp_artifacts
+
+    scene_repo.reset_in_flight()
     for project in project_repo.list():
         if project.status in ("producing", "stitching"):
             # A crashed/restarted server can strand a project mid-production.
@@ -62,6 +65,13 @@ def reconcile_ready_projects():
                 status="drafting",
                 error="Interrupted by a service restart; press Render to resume.",
                 final_video_path=None,
+            )
+            continue
+        if project.status == "drafting" and not scene_repo.list_for_project(project.id):
+            project_repo.update(
+                project.id,
+                status="failed",
+                error="Storyboard generation was interrupted by a service restart; create the explainer again.",
             )
             continue
         if project.status != "ready":
@@ -75,6 +85,7 @@ def reconcile_ready_projects():
             error="Project artifacts are incomplete; produce all scenes again",
             final_video_path=None,
         )
+    sweep_temp_artifacts()
 
 
 def _extract_visual_state(spec_json: str | None) -> str:
@@ -461,6 +472,9 @@ async def produce_project(project_id: str):
     scene's spec forward as context so later scenes stay consistent."""
     settings = get_settings()
     try:
+        project = project_repo.get(project_id)
+        if project is not None and project.status == "failed" and not scene_repo.list_for_project(project_id):
+            raise RuntimeError(f"storyboard failed: {project.error or 'unknown error'}")
         _discard_final(project_id)
         project_repo.update(
             project_id,

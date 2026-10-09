@@ -11,7 +11,7 @@ the user cannot corrupt an in-flight pipeline.
 import asyncio
 import logging
 
-from app.db.repositories import project_repo
+from app.db.repositories import project_repo, scene_repo
 from app.pipeline.events import publish
 
 logger = logging.getLogger("animind.jobs")
@@ -42,6 +42,7 @@ def _clear(task: asyncio.Task) -> None:
 async def _mark_interrupted(project_id: str) -> None:
     """Return a superseded project to a runnable state and end its SSE stream."""
     try:
+        scene_repo.reset_in_flight(project_id)
         project_repo.update(
             project_id,
             status="drafting",

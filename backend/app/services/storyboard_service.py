@@ -1,5 +1,8 @@
 """Storyboard service: Writer -> Director -> Producer studio pipeline + persistence."""
 
+import asyncio
+import contextlib
+import logging
 import re
 
 from app.agents.studio_graph import run_studio
@@ -7,6 +10,8 @@ from app.config import get_settings
 from app.db.models import Project
 from app.db.repositories import message_repo, project_repo, scene_repo
 from app.pipeline.events import publish
+
+logger = logging.getLogger("animind.storyboard")
 
 
 def _sanitize_text(text: str) -> str:
@@ -22,6 +27,39 @@ def create_project(topic: str, audience_level: str, subject: str | None) -> Proj
         subject=subject,
         status="drafting",
     )
+
+
+_storyboard_tasks: dict[str, asyncio.Task] = {}
+
+
+def start_storyboard(project_id: str) -> asyncio.Task:
+    """Run storyboard generation in the background, keeping a reference so the
+    task is not garbage-collected and can be cancelled (e.g. on delete)."""
+    task = asyncio.create_task(generate_storyboard(project_id), name=f"storyboard-{project_id}")
+    _storyboard_tasks[project_id] = task
+
+    def _done(finished: asyncio.Task) -> None:
+        if _storyboard_tasks.get(project_id) is finished:
+            _storyboard_tasks.pop(project_id, None)
+        if not finished.cancelled() and finished.exception() is not None:
+            logger.error("storyboard task for %s crashed", project_id, exc_info=finished.exception())
+
+    task.add_done_callback(_done)
+    return task
+
+
+def storyboard_running(project_id: str) -> bool:
+    task = _storyboard_tasks.get(project_id)
+    return task is not None and not task.done()
+
+
+async def cancel_storyboard(project_id: str) -> None:
+    task = _storyboard_tasks.get(project_id)
+    if task is None or task.done():
+        return
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await task
 
 
 async def generate_storyboard(project_id: str):

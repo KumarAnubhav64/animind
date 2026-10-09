@@ -14,7 +14,7 @@ from app.pipeline.events import history, subscribe, unsubscribe
 from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, SceneOut, SceneUpdate
 from app.services import job_manager, production_service
 from app.services.storyboard_service import create_project as persist_project
-from app.services.storyboard_service import generate_storyboard
+from app.services.storyboard_service import start_storyboard
 from app.storage import resolve_stored
 
 logging.basicConfig(level=logging.INFO)
@@ -69,7 +69,7 @@ async def create_project(req: ProjectCreate):
     if not get_settings().groq_api_key:
         raise HTTPException(503, "ANIMIND_GROQ_API_KEY is not configured")
     project = persist_project(req.topic, req.audience_level, req.subject)
-    asyncio.create_task(generate_storyboard(project.id))
+    start_storyboard(project.id)
     return _project_out(project.id)
 
 

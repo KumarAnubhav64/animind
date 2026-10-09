@@ -1,9 +1,11 @@
 """Repository layer: all SQL lives here. Services never touch sessions directly."""
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.db.models import Message, Project, Scene
 from app.db.session import make_session
+
+IN_FLIGHT_SCENE_STATUSES = ("tts", "coding", "rendering", "merging")
 
 
 class ProjectRepository:
@@ -34,6 +36,23 @@ class ProjectRepository:
 
 
 class SceneRepository:
+    def reset_in_flight(self, project_id: str | None = None) -> int:
+        """Return scenes stranded mid-production to `pending`; returns rows changed."""
+        stmt = (
+            update(Scene)
+            .where(Scene.status.in_(IN_FLIGHT_SCENE_STATUSES))
+            .values(
+                status="pending", error=None, manim_code=None, video_path=None, audio_path=None,
+                duration_s=None, attempts=0, spec_json=None,
+            )
+        )
+        if project_id is not None:
+            stmt = stmt.where(Scene.project_id == project_id)
+        with make_session() as s:
+            result = s.execute(stmt)
+            s.commit()
+            return result.rowcount or 0
+
     def list_for_project(self, project_id: str) -> list[Scene]:
         with make_session() as s:
             return (

@@ -19,6 +19,10 @@ def _patch_side_effects(monkeypatch, markers):
         )
 
     monkeypatch.setattr(jm.project_repo, "update", fake_update)
+    monkeypatch.setattr(
+        jm.scene_repo, "reset_in_flight",
+        lambda project_id=None: markers.setdefault("reset", []).append(project_id) or 0,
+    )
     monkeypatch.setattr(jm, "publish", fake_publish)
 
 
@@ -59,6 +63,7 @@ def test_new_job_supersedes_a_running_job_on_another_project(monkeypatch):
     statuses = {pid: status for pid, status, _ in markers["updates"]}
     assert statuses["A"] == "drafting"
     assert ("A", "failed", "Interrupted by a newer job request") in markers["events"]
+    assert markers.get("reset")
 
 
 def test_duplicate_request_on_same_project_reruns_cleanly(monkeypatch):
