@@ -79,8 +79,13 @@ def _adopt_legacy_schema(connection) -> bool:
 
     inspector = inspect(connection)
     tables = set(inspector.get_table_names())
-    if "alembic_version" in tables or "projects" not in tables:
+    if "projects" not in tables:
         return False
+    if "alembic_version" in tables:
+        # A previous adoption may have failed after its DDL was autocommitted
+        # but before the stamp survived: an empty version table is still legacy.
+        if connection.execute(text("SELECT COUNT(*) FROM alembic_version")).scalar():
+            return False
     for table, columns in _LEGACY_COLUMNS.items():
         if table not in tables:
             continue

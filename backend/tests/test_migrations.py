@@ -87,3 +87,49 @@ def test_duplicate_scene_index_is_rejected(isolated_storage):
     scene_repo.create(id="a", project_id="p1", idx=0, title="t", narration="n", status="pending", attempts=0)
     with pytest.raises(IntegrityError):
         scene_repo.create(id="b", project_id="p1", idx=0, title="t", narration="n", status="pending", attempts=0)
+
+
+DUP_SQL = """
+INSERT INTO scenes (id, project_id, idx, title, narration, status, attempts)
+  VALUES ('s2', 'p1', 0, 'Dup', 'Again', 'pending', 0);
+"""
+
+
+def _legacy_with_duplicate():
+    from app.config import get_settings
+
+    raw = sqlite3.connect(Path(get_settings().database_url))
+    raw.executescript(LEGACY_SQL + DUP_SQL)
+    raw.close()
+
+
+def test_duplicate_scene_order_fails_with_clear_message(isolated_storage):
+    import pytest
+
+    from app.db.session import init_db
+
+    _legacy_with_duplicate()
+    with pytest.raises(RuntimeError, match="p1"):
+        init_db()
+
+
+def test_failed_legacy_upgrade_is_recoverable(isolated_storage):
+    import pytest
+
+    from app.config import get_settings
+    from app.db.repositories import project_repo, scene_repo
+    from app.db.session import init_db
+
+    _legacy_with_duplicate()
+    with pytest.raises(RuntimeError):
+        init_db()
+
+    raw = sqlite3.connect(Path(get_settings().database_url))
+    raw.execute("DELETE FROM scenes WHERE id = 's2'")
+    raw.commit()
+    raw.close()
+
+    init_db()
+    assert _version() == _head()
+    assert project_repo.get("p1").topic == "Gravity"
+    assert scene_repo.get("s1").narration == "Hello"
