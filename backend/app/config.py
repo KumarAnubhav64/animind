@@ -1,11 +1,20 @@
 from functools import lru_cache
+from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def _anchor(value: str) -> str:
+    path = Path(value).expanduser()
+    return str(path if path.is_absolute() else (BACKEND_DIR / path).resolve())
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=BACKEND_DIR / ".env",
         env_prefix="ANIMIND_",
         extra="ignore",  # tolerate unrelated ANIMIND_* env vars (e.g. provider keys)
     )
@@ -58,6 +67,17 @@ class Settings(BaseSettings):
     database_url: str = "animind.db"
 
     cors_origins: list[str] = ["http://localhost:3000"]
+
+    @field_validator("media_dir")
+    @classmethod
+    def _anchor_media_dir(cls, value: str) -> str:
+        return _anchor(value)
+
+    @field_validator("database_url")
+    @classmethod
+    def _anchor_database_url(cls, value: str) -> str:
+        return value if "://" in value else _anchor(value)
+
 
 @lru_cache
 def get_settings() -> Settings:
