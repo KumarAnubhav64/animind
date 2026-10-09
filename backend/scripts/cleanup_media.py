@@ -56,6 +56,35 @@ def plan_cleanup(root: Path, projects: dict[str, str], scenes: dict[str, SceneRe
     return items
 
 
+IN_FLIGHT_PROJECT_STATUSES = ("producing", "stitching")
+IN_FLIGHT_SCENE_STATUSES = ("tts", "coding", "rendering", "merging")
+
+
+def check_safety(
+    root: Path,
+    projects: dict[str, str],
+    scenes: dict[str, SceneRef],
+    items: list[tuple[Path, str]],
+    apply: bool,
+) -> str | None:
+    """Return why the plan must not be produced/applied, or None if it is safe."""
+    if not projects:
+        return "no projects in the database; refusing to treat all media as orphaned"
+    top_level = list(root.iterdir()) if root.is_dir() else []
+    if top_level and {p for p, _ in items} >= set(top_level):
+        return f"plan would remove every top-level entry under {root}; refusing"
+    if apply:
+        busy = [pid for pid, st in projects.items() if st in IN_FLIGHT_PROJECT_STATUSES]
+        busy += [sid for sid, ref in scenes.items() if ref.status in IN_FLIGHT_SCENE_STATUSES]
+        if busy:
+            return f"a render is in flight ({', '.join(sorted(busy))}); refusing --apply"
+    return None
+
+
+class MissingDatabase(Exception):
+    pass
+
+
 def _size(path: Path) -> int:
     if path.is_file():
         return path.stat().st_size
@@ -80,9 +109,14 @@ def _load_db() -> tuple[dict[str, str], dict[str, SceneRef]]:
     from sqlalchemy import select
 
     from app.db.models import Project, Scene
-    from app.db.session import init_db, make_session
+    from sqlalchemy.engine import make_url
 
-    init_db()
+    from app.db.session import _engine_url, make_session
+
+    url = make_url(_engine_url())
+    if url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
+        if not Path(url.database).is_file():
+            raise MissingDatabase(f"database not found: {url.database}")
     with make_session() as s:
         projects = {pid: status for pid, status in s.execute(select(Project.id, Project.status))}
         scenes = {
@@ -100,8 +134,16 @@ def main() -> int:
     args = parser.parse_args()
 
     root = media_root()
-    projects, scenes = _load_db()
+    try:
+        projects, scenes = _load_db()
+    except MissingDatabase as exc:
+        print(f"error: {exc}; nothing deleted.", file=sys.stderr)
+        return 2
     items = plan_cleanup(root, projects, scenes)
+    problem = check_safety(root, projects, scenes, items, args.apply)
+    if problem:
+        print(f"error: {problem}; nothing deleted.", file=sys.stderr)
+        return 2
     totals: dict[str, list[int]] = {}
     for path, reason in items:
         bucket = totals.setdefault(reason, [0, 0])

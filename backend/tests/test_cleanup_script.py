@@ -68,3 +68,60 @@ def test_apply_cleanup_deletes_only_planned(tree):
 def test_apply_cleanup_refuses_outside_root(tmp_path):
     with pytest.raises(ValueError):
         cleanup_media.apply_cleanup([(tmp_path / "x", "bad")], tmp_path / "media")
+
+
+def test_safety_refuses_empty_project_set(tree):
+    root, files, _projects, _scenes = tree
+    items = cleanup_media.plan_cleanup(root, {}, {})
+    assert cleanup_media.check_safety(root, {}, {}, items, apply=False)
+    assert cleanup_media.check_safety(root, {}, {}, items, apply=True)
+    assert files["good_final"].exists()  # nothing was deleted
+
+
+def test_safety_refuses_plan_that_removes_every_top_level_entry(tmp_path):
+    root = tmp_path / "media"
+    _touch(root / "deadbeef" / "x")
+    _touch(root / "stray")
+    projects = {"p1": "ready"}
+    items = cleanup_media.plan_cleanup(root, projects, {})
+    assert cleanup_media.check_safety(root, projects, {}, items, apply=False)
+
+
+def test_safety_accepts_normal_plan(tree):
+    root, _files, projects, scenes = tree
+    items = cleanup_media.plan_cleanup(root, projects, scenes)
+    assert cleanup_media.check_safety(root, projects, scenes, items, apply=True) is None
+
+
+@pytest.mark.parametrize(
+    "projects,scene_status",
+    [({"p1": "producing"}, "ready"), ({"p1": "stitching"}, "ready"), ({"p1": "ready"}, "rendering"),
+     ({"p1": "ready"}, "tts"), ({"p1": "ready"}, "coding"), ({"p1": "ready"}, "merging")],
+)
+def test_apply_refused_while_render_in_flight(tree, projects, scene_status):
+    root, _files, _p, _s = tree
+    scenes = {"s1": SceneRef("p1", scene_status, None)}
+    items = cleanup_media.plan_cleanup(root, projects, scenes)
+    assert cleanup_media.check_safety(root, projects, scenes, items, apply=True)
+    assert cleanup_media.check_safety(root, projects, scenes, items, apply=False) is None  # dry run still prints
+
+
+def test_main_missing_database_aborts_without_creating_or_deleting(tmp_path, monkeypatch):
+    from app.config import get_settings
+    from app.db import session
+
+    media = tmp_path / "media"
+    victim = _touch(media / "something" / "keep.mp4")
+    db = tmp_path / "nope.db"
+    monkeypatch.setenv("ANIMIND_DATABASE_URL", str(db))
+    monkeypatch.setenv("ANIMIND_MEDIA_DIR", str(media))
+    get_settings.cache_clear()
+    session.reset_engine()
+    monkeypatch.setattr("sys.argv", ["cleanup_media.py", "--apply"])
+    try:
+        assert cleanup_media.main() != 0
+    finally:
+        session.reset_engine()
+        get_settings.cache_clear()
+    assert victim.exists()
+    assert not db.exists()
