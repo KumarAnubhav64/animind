@@ -15,6 +15,7 @@ from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, Sc
 from app.services import job_manager, production_service
 from app.services.storyboard_service import create_project as persist_project
 from app.services.storyboard_service import generate_storyboard
+from app.storage import resolve_stored
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("animind")
@@ -216,8 +217,8 @@ async def scene_video(scene_id: str):
     scene = scene_repo.get(scene_id)
     if scene is None or scene.status != "ready" or not scene.video_path:
         raise HTTPException(404, "Scene video not ready")
-    path = Path(scene.video_path)
-    if not path.exists():
+    path = resolve_stored(scene.video_path)
+    if path is None or not path.exists():
         raise HTTPException(404, "Scene video file missing")
     return FileResponse(path, media_type="video/mp4", filename=f"scene_{scene.idx}.mp4")
 
@@ -232,8 +233,8 @@ async def video(project_id: str):
         or not production_service.project_artifacts_ready(project_id)
     ):
         raise HTTPException(404, "Video not ready")
-    path = Path(project.final_video_path)
-    if not path.exists():
+    path = resolve_stored(project.final_video_path)
+    if path is None or not path.exists():
         raise HTTPException(404, "Video not ready")
     return FileResponse(path, media_type="video/mp4", filename="animind.mp4")
 

@@ -13,6 +13,7 @@ from app.db.models import Scene
 from app.db.repositories import message_repo, project_repo, scene_repo
 from app.pipeline.events import publish
 from app.pipeline.video import stitch_scenes
+from app.storage import project_dir, resolve_stored, to_stored
 
 logger = logging.getLogger("animind.production")
 
@@ -27,7 +28,7 @@ async def _publish_scene_status(
 
 
 def _project_media_dir(project_id: str) -> Path:
-    return Path(get_settings().media_dir).resolve() / project_id
+    return project_dir(project_id)
 
 
 def _final_path(project_id: str) -> Path:
@@ -43,9 +44,9 @@ def project_artifacts_ready(project_id: str) -> bool:
     return bool(scenes) and all(
         scene.status == "ready"
         and bool((scene.manim_code or "").strip())
-        and bool(scene.video_path)
-        and Path(scene.video_path).is_file()
-        and Path(scene.video_path).stat().st_size >= 1024
+        and (path := resolve_stored(scene.video_path)) is not None
+        and path.is_file()
+        and path.stat().st_size >= 1024
         for scene in scenes
     )
 
@@ -65,7 +66,7 @@ def reconcile_ready_projects():
             continue
         if project.status != "ready":
             continue
-        final_path = Path(project.final_video_path) if project.final_video_path else None
+        final_path = resolve_stored(project.final_video_path)
         if project_artifacts_ready(project.id) and final_path and final_path.is_file():
             continue
         project_repo.update(
@@ -377,8 +378,8 @@ async def produce_scene(
         scene.id,
         status=result["status"],
         manim_code=result["manim_code"],
-        video_path=result["video_path"],
-        audio_path=result["audio_path"],
+        video_path=to_stored(result["video_path"]),
+        audio_path=to_stored(result["audio_path"]),
         duration_s=result["duration_s"],
         attempts=result["attempts"],
         spec_json=result.get("spec_json"),
@@ -573,12 +574,12 @@ async def restitch(project_id: str):
     project_repo.update(project_id, status="stitching")
     await publish(project_id, {"type": "project", "status": "stitching"})
     try:
-        await stitch_scenes([s.video_path for s in scenes], temporary_out)
+        await stitch_scenes([str(resolve_stored(s.video_path)) for s in scenes], temporary_out)
         if not temporary_out.is_file() or temporary_out.stat().st_size < 1024:
             raise RuntimeError("stitcher produced an empty final video")
         os.replace(temporary_out, out)
         project_repo.update(
-            project_id, status="ready", final_video_path=str(out), error=None
+            project_id, status="ready", final_video_path=to_stored(out), error=None
         )
         # Save completion message with final video
         message_repo.create(
@@ -589,7 +590,7 @@ async def restitch(project_id: str):
                 f"{len(scenes)} scenes stitched together into a final video. "
                 "You can download it below."
             ),
-            video_path=str(out),
+            video_path=to_stored(out),
         )
     finally:
         temporary_out.unlink(missing_ok=True)

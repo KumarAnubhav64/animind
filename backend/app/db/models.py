@@ -1,9 +1,15 @@
 import uuid
 from datetime import datetime
-from pathlib import Path
 
 from sqlalchemy import DateTime, Float, Index, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.storage import resolve_stored
+
+
+def _file_exists(stored: str | None) -> bool:
+    path = resolve_stored(stored)
+    return path is not None and path.is_file()
 
 
 def new_id() -> str:
@@ -89,7 +95,7 @@ class Scene(Base):
             "audio_path": self.audio_path,
             "duration_s": self.duration_s,
             "muted": self.audio_path is None,
-            "video_available": bool(self.video_path) and Path(self.video_path).exists(),
+            "video_available": _file_exists(self.video_path),
             "qa_warning": self.qa_warning,
         }
 
@@ -113,6 +119,6 @@ class Message(Base):
             "content": self.content,
             "scene_id": self.scene_id,
             "video_path": self.video_path,
-            "video_available": bool(self.video_path) and Path(self.video_path).exists(),
+            "video_available": _file_exists(self.video_path),
             "created_at": str(self.created_at),
         }
