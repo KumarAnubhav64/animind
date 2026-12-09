@@ -8,11 +8,17 @@ import argparse
 import asyncio
 import csv
 import json
+import math
 import sys
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.pipeline.geometry_probe import ProbeError, probe_scene
+from app.pipeline.layout_checks import Relations, check_layout, layout_score, relations_from_spec
+from app.pipeline.spec_compiler import compile_spec
+from app.schemas.spec import SceneSpecV2
+from app.storage import project_dir, resolve_stored
 from app.db.repositories import node_run_repo, project_repo, scene_repo, workflow_repo
 from app.db.session import init_db
 from app.services import production_service, storyboard_service
@@ -24,7 +30,14 @@ COLUMNS = [
     "topic", "project_id", "scene_idx", "scene_status", "render_visits", "fixer_visits",
     "fallback_visits", "qa_visits", "qa_last_branch", "qa_issues", "seconds_total",
     "seconds_by_node", "final_video", "project_status", "error",
+    "scene_pass", "produced_video", "layout_checks", "spec_repairs", "vision_check_fails",
+    "final_blocking_defects", "final_warnings", "final_layout_score",
 ]
+
+_V2_ONLY_FIELDS = (
+    "width", "height", "fill", "fill_opacity", "points", "children", "container",
+    "from_anchor", "to_anchor", "style", "relation",
+)
 
 
 def _upsert_named(name: str, wf: Workflow) -> str:
@@ -60,6 +73,15 @@ def resolve_workflow(spec: str) -> tuple[Workflow, str]:
     return Workflow.model_validate_json(row.graph_json), row.id
 
 
+def _latest_run_only(runs: list) -> list:
+    """Keep only the runs of the scene's latest run_id (all runs if none carry one)."""
+    with_id = [r for r in runs if getattr(r, "run_id", None)]
+    if not with_id:
+        return runs
+    latest = max(with_id, key=lambda r: (r.started_at, r.id)).run_id
+    return [r for r in with_id if r.run_id == latest]
+
+
 def _scene_metrics(runs: list) -> dict:
     by_type: dict[str, list] = defaultdict(list)
     seconds: dict[str, float] = defaultdict(float)
@@ -78,7 +100,15 @@ def _scene_metrics(runs: list) -> dict:
         except (ValueError, AttributeError):
             raw = []
         issues = " | ".join(str(i) for i in raw)
+    latest = _latest_run_only(runs)
+    gave_up = any(r.branch == "gave_up" for r in latest)
     return {
+        "_gave_up": gave_up,
+        "layout_checks": sum(1 for r in latest if r.node_type == "layout_check"),
+        "spec_repairs": sum(1 for r in latest if r.node_type == "spec_repair"),
+        "vision_check_fails": sum(
+            1 for r in latest if r.node_type == "vision_checks" and r.branch in ("fail", "gave_up")
+        ),
         "render_visits": len(by_type.get("render", [])),
         "fixer_visits": len(by_type.get("fixer", [])),
         "fallback_visits": len(by_type.get("fallback_coder", [])),
@@ -90,7 +120,56 @@ def _scene_metrics(runs: list) -> dict:
     }
 
 
-def _rows_for_project(topic: str, project_id: str, error: str | None) -> list[dict]:
+def _has_v2_fields(spec: SceneSpecV2) -> bool:
+    for beat in spec.beats:
+        for a in beat.actions:
+            if a.op == "add_group" or any(getattr(a, f, None) is not None for f in _V2_ONLY_FIELDS):
+                return True
+    return False
+
+
+def _code_and_relations(scene) -> tuple[str, Relations]:
+    """The code to probe offline and its relations (design 5.8 item 2)."""
+    code = scene.manim_code or ""
+    if scene.spec_json:
+        try:
+            spec = SceneSpecV2.model_validate_json(scene.spec_json)
+        except ValueError:
+            return code, Relations()
+        relations = relations_from_spec(spec)
+        if _has_v2_fields(spec):
+            return code, relations
+        return compile_spec(spec, scene.duration_s, mode="v1_tags"), relations
+    return code, Relations()
+
+
+def _probe_dir(scene) -> Path:
+    video = resolve_stored(scene.video_path)
+    base = video.parent if video is not None else project_dir(scene.project_id) / f"scene_{scene.idx}"
+    return base / "eval-probe"
+
+
+async def _final_layout(scene) -> tuple[dict, str]:
+    blank = {"final_blocking_defects": "", "final_warnings": "", "final_layout_score": ""}
+    if not (scene.manim_code or "").strip() and not scene.spec_json:
+        return blank, ""  # nothing stored to probe
+    try:
+        code, relations = _code_and_relations(scene)
+        probe = await probe_scene(code, _probe_dir(scene))
+        defects = check_layout(probe, relations)
+    except ProbeError as exc:
+        return blank, f"scene {scene.idx} probe: {exc}"
+    except Exception as exc:  # noqa: BLE001 - one bad scene must not abort the CSV
+        return blank, f"scene {scene.idx} probe: {type(exc).__name__}: {exc}"
+    blocking = sum(1 for d in defects if d.severity == "blocking")
+    return {
+        "final_blocking_defects": blocking,
+        "final_warnings": len(defects) - blocking,
+        "final_layout_score": layout_score(defects),
+    }, ""
+
+
+async def _rows_for_project(topic: str, project_id: str, error: str | None) -> list[dict]:
     project = project_repo.get(project_id)
     runs = node_run_repo.list_for_project(project_id)
     proj_error = project.error or error or ""
@@ -103,16 +182,36 @@ def _rows_for_project(topic: str, project_id: str, error: str | None) -> list[di
     }
     scenes = scene_repo.list_for_project(project_id)
     if not scenes:
-        return [{**base, "scene_idx": "", "scene_status": "", **_scene_metrics([])}]
-    return [
-        {
+        m = _scene_metrics([])
+        m.pop("_gave_up")
+        return [{**base, "scene_idx": "", "scene_status": "", "scene_pass": "false",
+                 "produced_video": "false", **m}]
+    rows = []
+    probe_errors = []
+    for sc in scenes:
+        m = _scene_metrics([r for r in runs if r.scene_id == sc.id])
+        gave_up = m.pop("_gave_up")
+        ready = sc.status == "ready"
+        final = {"final_blocking_defects": "", "final_warnings": "", "final_layout_score": ""}
+        if ready:
+            final, perr = await _final_layout(sc)
+            if perr:
+                probe_errors.append(perr)
+        rows.append({
             **base,
+            "error": sc.error or proj_error,
             "scene_idx": sc.idx,
             "scene_status": sc.status,
-            **_scene_metrics([r for r in runs if r.scene_id == sc.id]),
-        }
-        for sc in scenes
-    ]
+            "scene_pass": "true" if ready and not gave_up else "false",
+            "produced_video": "true" if ready else "false",
+            **m,
+            **final,
+        })
+    if probe_errors:
+        joined = "; ".join(probe_errors)
+        for row in rows:
+            row["error"] = f"{row['error']}; {joined}" if row["error"] else joined
+    return rows
 
 
 async def evaluate(
@@ -121,7 +220,10 @@ async def evaluate(
     out: Path,
     audience: str = "beginner",
     workflow_id: str | None = None,
+    scene_timeout: float = 900,
 ) -> Path:
+    if not math.isfinite(scene_timeout) or scene_timeout <= 0:
+        raise ValueError("Scene timeout must be positive and finite")
     init_db()
     sync_builtin_default()
     if workflow_id is None:
@@ -137,13 +239,13 @@ async def evaluate(
                 project_id = project.id
                 await storyboard_service.generate_storyboard(project_id)
                 if scene_repo.list_for_project(project_id):
-                    await production_service.produce_project(project_id)
+                    await production_service.produce_project(project_id, scene_timeout=scene_timeout)
             except Exception as exc:  # noqa: BLE001 - keep evaluating remaining topics
                 error = f"{type(exc).__name__}: {exc}"
             if project_id is None:
                 rows = [{c: "" for c in COLUMNS} | {"topic": topic, "project_status": "failed", "error": error}]
             else:
-                rows = _rows_for_project(topic, project_id, error)
+                rows = await _rows_for_project(topic, project_id, error)
             writer.writerows(rows)
             f.flush()
             status = rows[0]["project_status"]
@@ -157,7 +259,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--topics", required=True, help="text file, one topic per line")
     p.add_argument("--out", default=None, help="CSV output path (default eval-<UTC timestamp>.csv)")
     p.add_argument("--audience", default="beginner")
-    return p.parse_args(argv)
+    p.add_argument("--scene-timeout", type=float, default=900,
+                   help="maximum production time in seconds for each scene (default 900)")
+    args = p.parse_args(argv)
+    if not math.isfinite(args.scene_timeout) or args.scene_timeout <= 0:
+        p.error("--scene-timeout must be positive and finite")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -170,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
     topics = [t.strip() for t in topics_path.read_text(encoding="utf-8").splitlines() if t.strip()]
     wf, wid = resolve_workflow(args.workflow)
     out = Path(args.out) if args.out else Path(f"eval-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.csv")
-    result = asyncio.run(evaluate(wf, topics, out, args.audience, workflow_id=wid))
+    result = asyncio.run(evaluate(wf, topics, out, args.audience, workflow_id=wid,
+                                 scene_timeout=args.scene_timeout))
     print(f"Wrote {result}")
     return 0
 

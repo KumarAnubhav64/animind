@@ -10,6 +10,8 @@ COLUMNS = [
     "topic", "project_id", "scene_idx", "scene_status", "render_visits", "fixer_visits",
     "fallback_visits", "qa_visits", "qa_last_branch", "qa_issues", "seconds_total",
     "seconds_by_node", "final_video", "project_status", "error",
+    "scene_pass", "produced_video", "layout_checks", "spec_repairs", "vision_check_fails",
+    "final_blocking_defects", "final_warnings", "final_layout_score",
 ]
 
 
@@ -48,7 +50,7 @@ def fakes(isolated_storage, monkeypatch):
         for i in range(2):
             scene_repo.create(project_id=project_id, idx=i, title=f"s{i}", narration="n")
 
-    async def fake_produce(project_id):
+    async def fake_produce(project_id, *, scene_timeout):
         s0, s1 = scene_repo.list_for_project(project_id)
         add_run(project_id, s0.id, "render1", "render", 1, 1.5)
         add_run(project_id, s0.id, "render1", "render", 2, 2.0)

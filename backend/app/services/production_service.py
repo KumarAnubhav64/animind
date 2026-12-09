@@ -1,6 +1,7 @@
 """Production service: async pipeline over scenes (produce, regenerate, stitch)."""
 
 import asyncio
+from collections.abc import Awaitable
 import json
 import logging
 import os
@@ -284,7 +285,10 @@ def _workflow_for_project(project_id: str) -> Workflow:
 
 
 async def _produce_sequential(
-    scenes: list[Scene], start_idx: int = 0, workflow: Workflow | None = None
+    scenes: list[Scene],
+    start_idx: int = 0,
+    workflow: Workflow | None = None,
+    scene_timeout: float | None = None,
 ) -> dict[int, bool]:
     """Produce a suffix in order, carrying only delivered prior scenes forward."""
     from app.agents.summarizer import summarize
@@ -308,7 +312,8 @@ async def _produce_sequential(
         context = await summarize(context_raw, max_chars=1500) if len(context_raw) > 1500 else context_raw
         # Raw specs of the last delivered scenes: the generator continues from these.
         recent_specs = _recent_specs_context(scene.project_id, scene.idx, window=spec_window)
-        ok = await produce_scene(scene, context=context, recent_specs=recent_specs, workflow=workflow)
+        production = produce_scene(scene, context=context, recent_specs=recent_specs, workflow=workflow)
+        ok = await _produce_with_deadline(scene, production, scene_timeout)
         results[scene.idx] = ok
         fresh = scene_repo.get(scene.id)
         if ok and fresh and fresh.status == "ready":
@@ -499,7 +504,27 @@ async def _wait_for_storyboard(project_id: str, timeout_s: float = 240.0) -> lis
     )
 
 
-async def produce_project(project_id: str):
+async def _produce_with_deadline(
+    scene: Scene,
+    production: Awaitable[bool],
+    timeout: float | None,
+) -> bool:
+    if timeout is None:
+        return await production
+    deadline = asyncio.timeout(timeout)
+    try:
+        async with deadline:
+            return await production
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        error = "scene timeout"
+        scene_repo.update(scene.id, status="failed", error=error)
+        await _publish_scene_status(scene.project_id, scene.id, "failed", {"error": error})
+        return False
+
+
+async def produce_project(project_id: str, *, scene_timeout: float | None = None):
     """Produce all scenes, then stitch. Sequential mode rolls each finished
     scene's spec forward as context so later scenes stay consistent."""
     settings = get_settings()
@@ -520,7 +545,7 @@ async def produce_project(project_id: str):
         _reset_scenes(scenes)
 
         if settings.sequential_scenes:
-            results = await _produce_sequential(scenes)
+            results = await _produce_sequential(scenes, scene_timeout=scene_timeout)
             if not all(results.get(scene.idx, False) for scene in scenes):
                 failed = [
                     str(scene.idx + 1)
@@ -534,7 +559,9 @@ async def produce_project(project_id: str):
 
             async def worker(scene: Scene) -> bool:
                 async with sem:
-                    return await produce_scene(scene, workflow=workflow)
+                    return await _produce_with_deadline(
+                        scene, produce_scene(scene, workflow=workflow), scene_timeout
+                    )
 
             results = await asyncio.gather(*(worker(s) for s in scenes))
             if not all(results):

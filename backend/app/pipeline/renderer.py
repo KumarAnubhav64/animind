@@ -632,11 +632,12 @@ async def render_manim(
             stdout, _ = await asyncio.wait_for(
                 proc.communicate(), timeout=RENDER_TIMEOUT_S
             )
-        except asyncio.TimeoutError:
+        except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
             try:
                 proc.kill()
             except ProcessLookupError:
                 pass
+            reaped = True
             try:
                 await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT_S)
             except asyncio.TimeoutError:
@@ -646,6 +647,10 @@ async def render_manim(
                     os.waitpid(proc.pid, os.WNOHANG)
                 except (ChildProcessError, OSError):
                     pass
+                reaped = False
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            if not reaped:
                 return False, "Manim render process did not report its exit", None
             return False, f"Manim render timed out after {RENDER_TIMEOUT_S:g}s", None
 
