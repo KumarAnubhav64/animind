@@ -28,6 +28,7 @@ from app.prompts import (
     FIXER_SYSTEM_PROMPT,
 )
 from app.schemas import extract_python_code
+from app.schemas.spec import SceneSpec
 
 logger = logging.getLogger("animind.scene")
 
@@ -297,19 +298,29 @@ async def synth_tts(state: SceneState) -> dict[str, Any]:
 
 async def generate_spec(state: SceneState) -> dict[str, Any]:
     """Tier 1: declarative SceneSpec -> deterministic Manim code (compiled)."""
+    from app.prompts.spec_coder import SPEC_CODER_SYSTEM_PROMPT
+
+    return await generate_spec_with(state, SceneSpec, SPEC_CODER_SYSTEM_PROMPT, "v1")
+
+
+async def generate_spec_with(
+    state: SceneState,
+    schema: type[SceneSpec],
+    system_prompt: str,
+    mode: Literal["v1", "v2"],
+) -> dict[str, Any]:
+    """Generate, validate and compile a spec for the selected vocabulary."""
     from app.pipeline.spec_compiler import compile_spec, derive_layout
     from app.pipeline.treatment import generate_treatment, layout_preview
-    from app.prompts.spec_coder import (
-        SPEC_CODER_SYSTEM_PROMPT,
-        SpecCode,
-        spec_coder_user_prompt,
-    )
-    from app.schemas.spec import SceneSpec
+    from app.prompts.spec_coder import spec_coder_user_prompt
     from app.agents.studio_graph import structured_call
     from app.pipeline.events import publish as _publish
 
     scene_id = state["scene_id"]
     project_id = state["project_id"]
+    agent_label = "SpecCoder v2" if mode == "v2" else "SpecCoder"
+    prompt_key = "spec_coder_v2" if mode == "v2" else "spec_coder"
+    output_keys = '"title", "layout", and "beats"' if mode == "v2" else '"title" and "beats"'
 
     async def _progress(message: str):
         await _publish(
@@ -318,7 +329,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 "type": "workflow",
                 "scene_id": scene_id,
                 "scene_idx": state.get("scene_idx", 0),
-                "agent": "SpecCoder",
+                "agent": agent_label,
                 "node": "specgen",
                 "message": message,
             },
@@ -345,7 +356,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
         )
         # Generate spec with validation retry loop
         for spec_attempt in range(max_spec_retries + 1):
-            human_msg = msg + '\n\nReturn a single JSON object with keys "title" and "beats".'
+            human_msg = msg + f"\n\nReturn a single JSON object with keys {output_keys}."
             if spec_attempt > 0:
                 human_msg += (
                     "\n\nCRITICAL FIXES REQUIRED — your previous spec had these errors:\n"
@@ -355,10 +366,10 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
             parsed = await structured_call(
                 spec_llm(),
                 [
-                    ("system", prompt_override("spec_coder", SPEC_CODER_SYSTEM_PROMPT)),
+                    ("system", prompt_override(prompt_key, system_prompt)),
                     ("human", human_msg),
                 ],
-                SceneSpec,
+                schema,
                 project_id=project_id,
             )
             spec_issues = parsed.validate_ids()
@@ -400,7 +411,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 "type": "workflow",
                 "scene_id": scene_id,
                 "scene_idx": state.get("scene_idx", 0),
-                "agent": "SpecCoder",
+                "agent": agent_label,
                 "node": "specgen",
                 "message": f"Generated spec with {len(parsed.beats)} beats — layout blueprint ({layout_summary}).",
                 "details": {
@@ -409,7 +420,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 },
             },
         )
-        code = compile_spec(parsed, state.get("audio_duration"))
+        code = compile_spec(parsed, state.get("audio_duration"), mode=mode)
         await _progress("Compiled the declarative spec into deterministic Manim code.")
         # Stream the compiled code to the frontend
         await _publish(
@@ -418,7 +429,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 "type": "workflow",
                 "scene_id": scene_id,
                 "scene_idx": state.get("scene_idx", 0),
-                "agent": "SpecCoder",
+                "agent": agent_label,
                 "node": "specgen",
                 "message": f"Compiled spec into {len(code.splitlines())} lines of Manim code",
                 "details": {"compiled_code": code},
