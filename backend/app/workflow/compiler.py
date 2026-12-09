@@ -45,6 +45,14 @@ class SceneRunState(SceneState, total=False):
     qa_issues: list[str]
     # set by spec_coder; render routes errors on the spec path to the fallback coder
     spec_path: bool
+    layout_defects: list[dict]
+    qa_failures: list[dict]
+    best_spec_json: str | None
+    best_layout_score: int | None
+    best_video_path: str | None
+    best_qa_score: float | None
+    render_spec_repairs: int
+    repair_trigger: str | None
 
 
 class RunContext(BaseModel):
