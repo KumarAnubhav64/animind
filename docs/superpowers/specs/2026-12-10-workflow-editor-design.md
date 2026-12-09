@@ -272,10 +272,15 @@ Home page: a workflow dropdown (default preselected) next to the topic input.
    `render.max_attempts = 2` instead.
 2. **Parity means "same behaviour under today's defaults"** (spec mode, TTS on).
    The default workflow is spec path → render; `raw_coder` exists in the palette
-   and is reached only through `fallback_coder`. `ANIMIND_CODEGEN_MODE` and
-   `ANIMIND_TTS_ENABLED` no longer steer workflow runs (TTS becomes the
-   `voiceover.enabled` param; raw mode = a workflow that wires `raw_coder`);
-   `/api/config` reports the chosen workflow instead. The parity test compares
+   and is reached only through `fallback_coder`. `ANIMIND_CODEGEN_MODE` no
+   longer steers runs (raw mode = a workflow that wires `raw_coder`), nor do
+   the loop/scene limits (`ANIMIND_MAX_SCENES`, `ANIMIND_MAX_SCENE_RETRIES`,
+   `ANIMIND_VISION_MAX_ATTEMPTS` — now node params). Toggle and model params
+   that map to a setting (`voiceover.enabled` ↔ `ANIMIND_TTS_ENABLED`,
+   `vision_qa.enabled`, `researcher.enabled`, `math_check.enabled`, voice,
+   models) default to "inherit the env value" and override it only when a
+   workflow sets them explicitly (amended after the Phase 1 final review).
+   `/api/config` reports the effective values and the default workflow. The parity test compares
    the default workflow's behaviour with stubbed node functions (visit order for
    ok / render-error / QA-reject scenarios) rather than graph identity.
 3. **Run records are persisted.** New table `node_runs` (migration 0004):
