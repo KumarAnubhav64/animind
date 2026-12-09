@@ -28,7 +28,10 @@ from app.workflow.validator import ValidationIssue, validate_workflow
 
 RECURSION_LIMIT = 60
 
-SUMMARY_KEYS = ("error", "qa_issues", "qa_warning", "attempts", "approved", "issues")
+SUMMARY_KEYS = (
+    "error", "qa_issues", "qa_warning", "attempts", "approved", "issues", "detail",
+    "blocking", "warnings", "by_check",
+)
 _MAX_TEXT = 2000
 
 
@@ -49,6 +52,7 @@ class SceneRunState(SceneState, total=False):
     qa_failures: list[dict]
     best_spec_json: str | None
     best_layout_score: int | None
+    best_layout_defects: list[dict]
     best_video_path: str | None
     best_qa_score: float | None
     render_spec_repairs: int
