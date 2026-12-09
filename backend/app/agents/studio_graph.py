@@ -22,6 +22,7 @@ from app.prompts.producer import FeasibilityReport, PRODUCER_SYSTEM_PROMPT
 from app.prompts.writer import ScriptOutline, WRITER_SYSTEM_PROMPT
 from app.schemas import Storyboard
 from app.pipeline.events import publish
+from app.workflow.overrides import prompt_override
 
 logger = logging.getLogger("animind.studio")
 
@@ -77,7 +78,7 @@ async def write_node(state: StudioState) -> dict[str, Any]:
     outline = await structured_call(
         planner_llm(),
         [
-            ("system", WRITER_SYSTEM_PROMPT),
+            ("system", prompt_override("writer", WRITER_SYSTEM_PROMPT)),
             ("human", f"Topic: {state['topic']}\nAudience level: {state['audience_level']}{subject}{research_block}"),
         ],
         ScriptOutline,
@@ -107,7 +108,7 @@ async def direct_node(state: StudioState) -> dict[str, Any]:
         )
     storyboard = await structured_call(
         planner_llm(),
-        [("system", DIRECTOR_SYSTEM_PROMPT), ("human", prompt)],
+        [("system", prompt_override("director", DIRECTOR_SYSTEM_PROMPT)), ("human", prompt)],
         Storyboard,
         project_id=state.get("project_id"),
     )
@@ -121,7 +122,7 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     report = await structured_call(
         planner_llm(),
         [
-            ("system", PRODUCER_SYSTEM_PROMPT),
+            ("system", prompt_override("producer", PRODUCER_SYSTEM_PROMPT)),
             ("human", json.dumps(state["storyboard"], indent=2)),
         ],
         FeasibilityReport,
