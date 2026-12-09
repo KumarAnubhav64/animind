@@ -9,6 +9,9 @@ import tempfile
 import uuid
 from pathlib import Path
 
+RENDER_TIMEOUT_S = 300
+REAP_TIMEOUT_S = 10
+
 
 _PLAIN_SCENE_CLASS_RE = re.compile(r"class\s+VideoScene\s*\(\s*Scene\s*\)")
 
@@ -626,11 +629,25 @@ async def render_manim(
             cwd=str(work_dir),
         )
         try:
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=300)
+            stdout, _ = await asyncio.wait_for(
+                proc.communicate(), timeout=RENDER_TIMEOUT_S
+            )
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            return False, "Manim render timed out after 300s", None
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                # asyncio never saw the child's exit (zombie). Reap it
+                # directly, without blocking, and give up on the render.
+                try:
+                    os.waitpid(proc.pid, os.WNOHANG)
+                except (ChildProcessError, OSError):
+                    pass
+                return False, "Manim render process did not report its exit", None
+            return False, f"Manim render timed out after {RENDER_TIMEOUT_S:g}s", None
 
         output = stdout.decode(errors="replace")[-4000:]
         if proc.returncode != 0:
