@@ -130,3 +130,54 @@ def extract_python_code(text: str) -> str:
 from app.schemas.spec import SceneSpec, SpecBeat, SpecAction  # noqa: E402,F401
 
 SceneOut.model_rebuild()
+
+
+# --- workflow API ---
+from datetime import datetime as _datetime  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+from app.workflow.types import Workflow as _Workflow  # noqa: E402
+
+
+class NodeTypeOut(BaseModel):
+    type: str
+    label: str
+    category: str
+    scope: str
+    kind: str
+    branches: list[str] = []
+    loop_limits: dict[str, _Any] = {}
+    requires: list[str] = []
+    produces: list[str] = []
+    params: list[dict[str, _Any]] = []
+    legacy_name: str | None = None
+    agent_label: str | None = None
+
+
+class WorkflowOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    builtin: bool
+    is_default: bool
+    version: int
+    graph: _Workflow
+    node_count: int
+    updated_at: _datetime | None = None
+
+
+class WorkflowCreate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    graph: _Workflow | None = None
+    duplicate_of: str | None = None
+
+
+class WorkflowUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    graph: _Workflow
+
+
+class WorkflowValidate(BaseModel):
+    graph: _Workflow

@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 
+from app.api.runs import router as runs_router
+from app.api.workflows import router as workflows_router
 from app.config import get_settings
 from app.db import init_db, message_repo, project_repo, scene_repo
 from app.db.repositories import node_run_repo, workflow_repo
@@ -25,6 +27,8 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("animind")
 
 app = FastAPI(title="AniMind", version="0.1.0")
+app.include_router(workflows_router)
+app.include_router(runs_router)
 
 app.add_middleware(
     CORSMiddleware,
