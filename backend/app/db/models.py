@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Index, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, Index, ForeignKey, Integer, String, Text, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.storage import resolve_stored
@@ -140,6 +140,11 @@ class WorkflowRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
+    __table_args__ = (
+        Index("ux_workflows_single_default", "is_default", unique=True,
+              sqlite_where=text("is_default = 1")),
+    )
+
 
 class NodeRun(Base):
     __tablename__ = "node_runs"
@@ -147,6 +152,7 @@ class NodeRun(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
     scene_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    run_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     graph_node_id: Mapped[str] = mapped_column(String)
     node_type: Mapped[str] = mapped_column(String)
     visit: Mapped[int] = mapped_column(Integer)

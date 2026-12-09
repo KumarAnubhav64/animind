@@ -41,6 +41,11 @@ def validate_workflow(wf: Workflow, registry: Registry | None = None) -> list[Va
         except KeyError:
             add("unknown_type", f"Unknown node type '{n.type}'", node_id=n.id)
 
+    # --- params (raw values, as saved; run time clamps, validation reports) ---
+    for n in wf.nodes:
+        if n.id in types:
+            _check_params(types[n.id], n, add)
+
     # Edges whose endpoints exist; dangling ones are reported once.
     edges: list[WorkflowEdge] = []
     for e in wf.edges:
@@ -237,3 +242,32 @@ def _missing_inputs(types, edges, scope, entries, initial, add) -> None:
         have = in_of(nid)
         for key in sorted(set(types[nid].requires) - have):
             add("missing_input", f"{types[nid].label} needs {key} — connect a node that produces it first", node_id=nid)
+
+
+def _check_params(t: type[NodeType], node: WorkflowNode, add) -> None:
+    specs = {s.name: s for s in t.params}
+    for name in sorted(node.params):
+        value = node.params[name]
+        spec = specs.get(name)
+        if spec is None:
+            add("bad_param", f"{t.label}: unknown param {name}", node_id=node.id)
+            continue
+        if value is None:  # unset: falls back to the default
+            continue
+        if spec.type == "bool":
+            if not isinstance(value, bool):
+                add("bad_param", f"{t.label}: {name} must be true or false", node_id=node.id)
+        elif spec.type == "int":
+            if isinstance(value, bool) or not isinstance(value, int):
+                add("bad_param", f"{t.label}: {name} must be a whole number", node_id=node.id)
+            elif (spec.min is not None and value < spec.min) or (spec.max is not None and value > spec.max):
+                if spec.min is not None and spec.max is not None:
+                    rng = f"between {spec.min} and {spec.max}"
+                elif spec.min is not None:
+                    rng = f"at least {spec.min}"
+                else:
+                    rng = f"at most {spec.max}"
+                add("bad_param", f"{t.label}: {name} must be {rng}", node_id=node.id)
+        elif spec.type == "select":
+            if spec.options is not None and value not in spec.options:
+                add("bad_param", f"{t.label}: {name} must be one of {', '.join(spec.options)}", node_id=node.id)

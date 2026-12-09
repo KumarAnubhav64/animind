@@ -7,6 +7,7 @@ persists one ``node_runs`` row per node visit.
 from __future__ import annotations
 
 import logging
+from uuid import uuid4
 from typing import Awaitable, Callable
 
 from app.agents.scene_graph import SceneResult, _as_result, scene_dir
@@ -20,23 +21,23 @@ from app.workflow.types import NodeRunRecord, RunRecorder, Workflow
 logger = logging.getLogger("animind.workflow")
 
 
-def db_recorder(project_id: str, scene_id: str | None) -> RunRecorder:
+def db_recorder(project_id: str, scene_id: str | None, run_id: str | None = None) -> RunRecorder:
     """Recorder writing ``node_runs``: ``running`` opens a row keyed by
     (graph_node_id, visit); the next record for that key closes it."""
     open_rows: dict[tuple[str, int], str] = {}
 
     async def record(rec: NodeRunRecord) -> None:
-        rec = rec.model_copy(update={"project_id": project_id, "scene_id": scene_id})
+        rec = rec.model_copy(update={"project_id": project_id, "scene_id": scene_id, "run_id": run_id})
         key = (rec.graph_node_id, rec.visit)
         try:
             if rec.status == "running":
                 open_rows[key] = node_run_repo.start(rec)
                 return
-            run_id = open_rows.pop(key, None)
-            if run_id is None:
+            row_id = open_rows.pop(key, None)
+            if row_id is None:
                 node_run_repo.start(rec)
             else:
-                node_run_repo.finish(run_id, rec)
+                node_run_repo.finish(row_id, rec)
         except Exception:  # noqa: BLE001 - run records must never break production
             logger.warning("could not record node run %s#%s", rec.graph_node_id, rec.visit, exc_info=True)
 
@@ -47,7 +48,7 @@ async def run_studio_workflow(
     wf: Workflow, project_id: str, topic: str, audience_level: str, subject: str | None
 ) -> tuple[Storyboard, dict | None]:
     """Run topic_input .. storyboard gate. Returns (storyboard, writer outline)."""
-    graph = compile_scope(wf, "studio", RunContext(project_id=project_id), recorder=db_recorder(project_id, None))
+    graph = compile_scope(wf, "studio", RunContext(project_id=project_id), recorder=db_recorder(project_id, None, uuid4().hex))
     final = await graph.ainvoke(
         {
             "topic": topic,
@@ -85,7 +86,7 @@ async def run_scene_workflow(
         scene_id=scene_id,
         workdir=scene_dir(get_settings().media_dir, project_id, scene_id),
     )
-    graph = compile_scope(wf, "scene", ctx, recorder=db_recorder(project_id, scene_id))
+    graph = compile_scope(wf, "scene", ctx, recorder=db_recorder(project_id, scene_id, uuid4().hex))
     initial = {
         "project_id": project_id,
         "scene_id": scene_id,

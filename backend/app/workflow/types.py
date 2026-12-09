@@ -72,6 +72,7 @@ class NodeContext(BaseModel):
 class NodeRunRecord(BaseModel):
     project_id: str
     scene_id: str | None = None
+    run_id: str | None = None
     graph_node_id: str
     node_type: str
     visit: int
@@ -114,7 +115,7 @@ class NodeType(ABC):
         specs = {s.name: s for s in cls.params}
         unknown = set(raw) - set(specs)
         if unknown:
-            raise ValueError(f"Unknown params for {cls.type}: {sorted(unknown)}")
+            raise ValueError(f"{cls.label}: unknown param(s) {', '.join(sorted(unknown))}")
         out: dict[str, Any] = {}
         for name, spec in specs.items():
             value = raw.get(name)
@@ -122,13 +123,18 @@ class NodeType(ABC):
                 value = spec.default
             if value is not None:
                 if spec.type == "int":
-                    value = int(value)
+                    if isinstance(value, bool):
+                        raise ValueError(f"{cls.label}: {name} must be an integer")
+                    try:
+                        value = int(value)
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{cls.label}: {name} must be an integer, got {value!r}") from None
                     if spec.min is not None:
                         value = max(spec.min, value)
                     if spec.max is not None:
                         value = min(spec.max, value)
                 elif spec.type == "select" and spec.options is not None and value not in spec.options:
-                    raise ValueError(f"Param {name!r} must be one of {spec.options}, got {value!r}")
+                    raise ValueError(f"{cls.label}: {name} must be one of {spec.options}, got {value!r}")
             out[name] = value
         return out
 

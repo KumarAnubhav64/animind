@@ -188,6 +188,18 @@ class WorkflowRepository:
             raise LookupError("No default workflow; run sync_builtin_default() first")
         return row
 
+    def set_default(self, workflow_id: str) -> WorkflowRow:
+        """Make one workflow the default and clear every other, in one transaction."""
+        with make_session() as s:
+            row = s.get(WorkflowRow, workflow_id)
+            if row is None:
+                raise KeyError(workflow_id)
+            # Clear first: the partial unique index forbids two defaults at any instant.
+            s.execute(update(WorkflowRow).where(WorkflowRow.id != workflow_id).values(is_default=False))
+            row.is_default = True
+            s.commit()
+            return row
+
     def get_builtin(self) -> WorkflowRow | None:
         with make_session() as s:
             return s.scalars(select(WorkflowRow).where(WorkflowRow.builtin.is_(True)).limit(1)).first()
@@ -202,6 +214,7 @@ class NodeRunRepository:
         row = NodeRun(
             project_id=record.project_id,
             scene_id=record.scene_id,
+            run_id=record.run_id,
             graph_node_id=record.graph_node_id,
             node_type=record.node_type,
             visit=record.visit,
