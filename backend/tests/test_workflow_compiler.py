@@ -36,8 +36,14 @@ async def _writer_run(self, state, params, ctx):
     return {"storyboard": {"scenes": [state["topic"]]}}
 
 
+async def _director_run(self, state, params, ctx):
+    return {"storyboard": {"scenes": [state["topic"]], "draft": ctx.visit}}
+
+
 async def _review_run(self, state, params, ctx):
-    return {"approved": True, "issues": []}
+    if ctx.visit >= params["approve_on"]:
+        return {"approved": True, "issues": []}
+    return {"approved": False, "issues": ["too long"], "revisions": ctx.visit}
 
 
 def _review_choose(self, merged, params, ctx):
@@ -46,7 +52,7 @@ def _review_choose(self, merged, params, ctx):
 
 async def _voice_run(self, state, params, ctx):
     if params.get("enabled") is False:
-        return {}
+        return {"muted": True}
     return {"audio_path": f"{ctx.scene_id}.wav"}
 
 
@@ -95,15 +101,22 @@ async def _explode_run(self, state, params, ctx):
     raise RuntimeError("x" * 3000)
 
 
+async def _hang_run(self, state, params, ctx):
+    await asyncio.Event().wait()
+    return {}
+
+
 @pytest.fixture
 def reg():
     r = Registry()
     for c in [
         _mk("topic_input", "studio"),
         _mk("writer", "studio", run=_writer_run),
+        _mk("director", "studio", run=_director_run),
         _mk("producer_review", "studio", branches=("approved", "revise"),
             loop_limits={"revise": "max_revisions"},
-            params=[ParamSpec(name="max_revisions", type="int", default=2, label="Max")],
+            params=[ParamSpec(name="max_revisions", type="int", default=2, label="Max"),
+                    ParamSpec(name="approve_on", type="int", default=1, label="Approve on visit")],
             run=_review_run, choose=_review_choose),
         _mk("storyboard_gate", "project", kind="orchestrated", run=_orchestrated),
         _mk("for_each_scene", "project", kind="orchestrated",
@@ -123,6 +136,7 @@ def reg():
             params=[ParamSpec(name="scenes", type="int", default=None, label="Scenes", settings_key="max_scenes"),
                     ParamSpec(name="prompt", type="text", default=None, label="Prompt", prompt_key="probe.prompt")]),
         _mk("explode", "scene", run=_explode_run),
+        _mk("hang", "scene", run=_hang_run),
         _mk("accept_scene", "scene", branches=(), run=_accept_run),
         _mk("fail_scene", "scene", branches=(), run=_fail_run),
     ]:
@@ -246,7 +260,7 @@ def test_recorder_receives_running_then_done_with_branch(reg):
     assert done[2].summary == {"error": "boom 1"}
     assert done[3].summary == {"attempts": 1}
     assert done[4].artifacts == {"video": "render.mp4"}
-    assert done[4].summary == {"error": None}
+    assert done[4].summary == {}  # None values are dropped
 
 
 def test_disabled_node_recorded_as_skipped(reg):
@@ -255,10 +269,17 @@ def test_disabled_node_recorded_as_skipped(reg):
     wf.node("vo").params = {"enabled": False}
     out = _run(compile_scope(wf, "scene", CTX, recorder=rec, registry=reg), dict(SCENE_INIT))
     vo_done = [r for r in records if r.graph_node_id == "vo" and r.status != "running"]
+    # skipped whatever the update is (here the disabled node still returns muted=True)
     assert [(r.status, r.branch) for r in vo_done] == [("skipped", "next")]
+    assert out["muted"] is True
     assert "audio_path" not in out
-    # an empty update from a node without `enabled` is plain "done"
     assert [r.status for r in records if r.graph_node_id == "spec"] == ["running", "done"]
+
+
+def test_enabled_node_recorded_as_done(reg):
+    records, rec = _recorder()
+    _run(compile_scope(_render_wf(), "scene", CTX, recorder=rec, registry=reg), dict(SCENE_INIT))
+    assert [r.status for r in records if r.graph_node_id == "vo"] == ["running", "done"]
 
 
 def test_exception_records_failed_and_reraises(reg):
@@ -274,6 +295,35 @@ def test_exception_records_failed_and_reraises(reg):
     assert [r.status for r in records] == ["running", "failed"]
     assert records[1].summary == {"error": "x" * 2000}
     assert records[1].finished_at is not None
+
+
+def test_cancelled_node_records_failed(reg):
+    records, rec = _recorder()
+    wf = _wf(
+        [("wait", "hang"), ("acc", "accept_scene"), ("fails", "fail_scene"), ("r", "render")],
+        [("wait", "next", "r"), ("r", "ok", "acc"), ("r", "error", "fails"), ("r", "gave_up", "fails")],
+    )
+    g = compile_scope(wf, "scene", CTX, recorder=rec, registry=reg)
+
+    async def main():
+        task = asyncio.create_task(g.ainvoke(dict(SCENE_INIT), config={"recursion_limit": RECURSION_LIMIT}))
+        while not records:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    assert [(r.graph_node_id, r.status) for r in records] == [("wait", "running"), ("wait", "failed")]
+    assert records[1].summary == {"error": "cancelled"}
+    assert records[1].finished_at is not None
+
+
+def test_recorder_requires_project_id(reg):
+    _, rec = _recorder()
+    with pytest.raises(ValueError):
+        compile_scope(_render_wf(), "scene", RunContext(project_id=None), recorder=rec, registry=reg)
+    compile_scope(_render_wf(), "scene", RunContext(project_id=None), registry=reg)  # fine without recorder
 
 
 def test_settings_overlay_active_during_run(reg):
@@ -328,6 +378,31 @@ def test_studio_scope_stops_at_storyboard_gate(reg):
     review_done = [r for r in records if r.graph_node_id == "review" and r.status == "done"][0]
     assert review_done.summary == {"approved": True, "issues": []}
     assert review_done.scene_id is None
+    # empty update from a node without an `enabled` param is plain "done"
+    assert [r.status for r in records if r.graph_node_id == "topic"] == ["running", "done"]
+
+
+def test_studio_revise_loop_reruns_director(reg):
+    records, rec = _recorder()
+    wf = _render_wf()
+    wf.nodes.append(WorkflowNode(id="director", type="director"))
+    wf.node("review").params = {"approve_on": 2}
+    for e in wf.edges:
+        if e.source == "writer":
+            e.target = "director"
+        if e.source == "review" and e.source_branch == "revise":
+            e.target = "director"
+    wf.edges.append(WorkflowEdge(id="ed", source="director", target="review"))
+    g = compile_scope(wf, "studio", RunContext(project_id="p1"), recorder=rec, registry=reg)
+    out = _run(g, {"topic": "Fourier", "audience_level": "beginner"})
+    assert out["visits"] == {"topic": 1, "writer": 1, "director": 2, "review": 2}
+    assert out["branches"]["review"] == "approved"
+    assert out["storyboard"]["draft"] == 2
+    assert [(r.graph_node_id, r.visit, r.branch) for r in records if r.status == "done"] == [
+        ("topic", 1, "next"), ("writer", 1, "next"), ("director", 1, "next"),
+        ("review", 1, "revise"), ("director", 2, "next"), ("review", 2, "approved"),
+    ]
+    assert records[7].summary == {"approved": False, "issues": ["too long"]}
 
 
 def test_studio_scope_plain_edge_into_gate_maps_to_end(reg):

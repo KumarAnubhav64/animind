@@ -6,6 +6,7 @@ Project-scope nodes are orchestrated by the services and never compiled.
 """
 from __future__ import annotations
 
+import asyncio
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,6 +59,8 @@ def compile_scope(
     recorder: RunRecorder | None = None,
     registry: Registry | None = None,
 ) -> CompiledStateGraph:
+    if recorder is not None and ctx.project_id is None:
+        raise ValueError("compile_scope: a recorder needs RunContext.project_id")
     if registry is None:
         load_builtin_nodes()
         registry = default_registry
@@ -159,7 +162,7 @@ def _make_node(node: WorkflowNode, cls: type[NodeType], rctx: RunContext, record
         if recorder is None:
             return
         await recorder(NodeRunRecord(
-            project_id=rctx.project_id or "",
+            project_id=rctx.project_id,  # type: ignore[arg-type]  # compile_scope guarantees it
             scene_id=rctx.scene_id,
             graph_node_id=nid,
             node_type=cls.type,
@@ -186,13 +189,17 @@ def _make_node(node: WorkflowNode, cls: type[NodeType], rctx: RunContext, record
             with settings_overlay(**overrides), prompt_overrides(prompts):
                 update = await impl.run(state, params, nctx) or {}
             merged = {**state, **update}
+            # choose_branch and artifacts run outside the settings and prompt overlays.
             branch = None if terminal else impl.choose_branch(merged, params, nctx)
             artifacts = impl.artifacts(merged, nctx)
+        except asyncio.CancelledError:
+            await record(visit, "failed", started, summary={"error": "cancelled"})
+            raise
         except Exception as exc:
             await record(visit, "failed", started, summary={"error": str(exc)[:_MAX_TEXT]})
             raise
-        status = "skipped" if (not update and disabled) else "done"
-        summary = {k: _clip(update[k]) for k in SUMMARY_KEYS if k in update}
+        status = "skipped" if disabled else "done"
+        summary = {k: _clip(update[k]) for k in SUMMARY_KEYS if update.get(k) is not None}
         await record(visit, status, started, branch=branch, summary=summary, artifacts=artifacts)
         out = {**update, "visits": {**visits, nid: visit}}
         if branch is not None:
