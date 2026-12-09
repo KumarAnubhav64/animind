@@ -333,18 +333,24 @@ def planner_llm() -> ChatGroq:
 
 
 @lru_cache
+def _coder_llm_for(model: str) -> ChatGroq:
+    return _groq(model, 0.3, max_tokens=_CODER_MAX_TOKENS)
+
+
 def coder_llm() -> ChatGroq:
-    s = get_settings()
-    return _groq(s.coder_model, 0.3, max_tokens=_CODER_MAX_TOKENS)
+    return _coder_llm_for(get_settings().coder_model)
 
 
 @lru_cache
+def _spec_llm_for(model: str) -> ChatGroq:
+    return _groq(model, 0.4, max_tokens=_SPEC_MAX_TOKENS)
+
+
 def spec_llm() -> ChatGroq:
     """LLM for declarative SceneSpec generation: same model as codegen but a
     smaller output reservation, because spec JSON is far more compact than
     Python source and the request also carries the JSON schema."""
-    s = get_settings()
-    return _groq(s.coder_model, 0.4, max_tokens=_SPEC_MAX_TOKENS)
+    return _spec_llm_for(get_settings().coder_model)
 
 
 def fixer_llm(attempt: int) -> ChatGroq:
@@ -355,8 +361,12 @@ def fixer_llm(attempt: int) -> ChatGroq:
 
 
 @lru_cache
+def _fallback_llm_for(model: str, temperature: float) -> ChatGroq:
+    return _groq(model, temperature, max_tokens=_CODER_MAX_TOKENS)
+
+
 def fallback_llm(temperature: float = 0.3) -> ChatGroq:
-    return _groq(get_settings().fallback_model, temperature, max_tokens=_CODER_MAX_TOKENS)
+    return _fallback_llm_for(get_settings().fallback_model, temperature)
 
 
 def premium_llm(temperature: float = 0.2):

@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
@@ -80,5 +82,30 @@ class Settings(BaseSettings):
 
 
 @lru_cache
-def get_settings() -> Settings:
+def _base_settings() -> Settings:
     return Settings()
+
+
+# Per-call overlay of setting values (set by workflow nodes). ContextVars are
+# task-local and propagate into asyncio.to_thread.
+_overlay: ContextVar[dict | None] = ContextVar("settings_overlay", default=None)
+
+
+def get_settings() -> Settings:
+    base = _base_settings()
+    overlay = _overlay.get()
+    return base.model_copy(update=overlay) if overlay else base
+
+
+get_settings.cache_clear = _base_settings.cache_clear  # type: ignore[attr-defined]
+
+
+@contextmanager
+def settings_overlay(**values):
+    """Temporarily override settings for the current task/context."""
+    merged = {**(_overlay.get() or {}), **values}
+    token = _overlay.set(merged)
+    try:
+        yield
+    finally:
+        _overlay.reset(token)
