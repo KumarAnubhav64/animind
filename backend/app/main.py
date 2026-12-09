@@ -10,6 +10,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.config import get_settings
 from app.db import init_db, message_repo, project_repo, scene_repo
+from app.db.repositories import node_run_repo
 from app.pipeline.events import forget, history, subscribe, unsubscribe
 from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, ProjectSummary, SceneOut, SceneUpdate
 from app.services import job_manager, production_service
@@ -17,6 +18,7 @@ from app.services.storyboard_service import create_project as persist_project
 from app.services.media_cleanup import delete_project_media
 from app.services.storyboard_service import cancel_storyboard, start_storyboard
 from app.storage import resolve_stored
+from app.workflow.store import sync_builtin_default
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("animind")
@@ -40,6 +42,8 @@ def startup():
     init_db()
     Path(get_settings().media_dir).mkdir(parents=True, exist_ok=True)
     production_service.reconcile_ready_projects()
+    sync_builtin_default()
+    node_run_repo.close_running("interrupted")
 
 
 @app.get("/api/health")

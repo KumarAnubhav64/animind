@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Index, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, Index, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.storage import resolve_stored
@@ -36,6 +36,9 @@ class Project(Base):
     final_video_path: Mapped[str | None] = mapped_column(String, nullable=True)
     visual_ledger: Mapped[str | None] = mapped_column(Text, nullable=True)
     research_brief: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workflow_id: Mapped[str | None] = mapped_column(ForeignKey("workflows.id"), nullable=True)
+    workflow_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outline_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     def to_dict(self) -> dict:
@@ -122,3 +125,34 @@ class Message(Base):
             "video_available": _file_exists(self.video_path),
             "created_at": str(self.created_at),
         }
+
+
+class WorkflowRow(Base):
+    __tablename__ = "workflows"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String)
+    description: Mapped[str] = mapped_column(Text, default="")
+    graph_json: Mapped[str] = mapped_column(Text)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    builtin_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class NodeRun(Base):
+    __tablename__ = "node_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    scene_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    graph_node_id: Mapped[str] = mapped_column(String)
+    node_type: Mapped[str] = mapped_column(String)
+    visit: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String)
+    branch: Mapped[str | None] = mapped_column(String, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    summary_json: Mapped[str] = mapped_column(Text, default="{}")
+    artifacts_json: Mapped[str] = mapped_column(Text, default="{}")

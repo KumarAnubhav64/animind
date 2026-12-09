@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
+
 from sqlalchemy import case, delete, func, select, update
 
-from app.db.models import Message, Project, Scene
+from app.db.models import Message, NodeRun, Project, Scene, WorkflowRow
 from app.db.session import make_session
+from app.workflow.types import NodeRunRecord
 
 IN_FLIGHT_SCENE_STATUSES = ("tts", "coding", "rendering", "merging")
 
@@ -31,6 +35,7 @@ class ProjectRepository:
         with make_session() as s:
             if s.get(Project, project_id) is None:
                 return False
+            s.execute(delete(NodeRun).where(NodeRun.project_id == project_id))
             s.execute(delete(Message).where(Message.project_id == project_id))
             s.execute(delete(Scene).where(Scene.project_id == project_id))
             s.execute(delete(Project).where(Project.id == project_id))
@@ -142,6 +147,107 @@ class MessageRepository:
             return msg
 
 
+class WorkflowRepository:
+    def get(self, workflow_id: str) -> WorkflowRow | None:
+        with make_session() as s:
+            return s.get(WorkflowRow, workflow_id)
+
+    def list(self) -> list[WorkflowRow]:
+        with make_session() as s:
+            return s.scalars(select(WorkflowRow).order_by(WorkflowRow.created_at, WorkflowRow.id)).all()
+
+    def create(self, **fields) -> WorkflowRow:
+        row = WorkflowRow(**fields)
+        with make_session() as s:
+            s.add(row)
+            s.commit()
+        return row
+
+    def update(self, workflow_id: str, **fields) -> WorkflowRow | None:
+        with make_session() as s:
+            row = s.get(WorkflowRow, workflow_id)
+            if row is None:
+                return None
+            for k, v in fields.items():
+                setattr(row, k, v)
+            s.commit()
+            return row
+
+    def delete(self, workflow_id: str) -> bool:
+        with make_session() as s:
+            if s.get(WorkflowRow, workflow_id) is None:
+                return False
+            s.execute(delete(WorkflowRow).where(WorkflowRow.id == workflow_id))
+            s.commit()
+            return True
+
+    def get_default(self) -> WorkflowRow:
+        with make_session() as s:
+            row = s.scalars(select(WorkflowRow).where(WorkflowRow.is_default.is_(True)).limit(1)).first()
+        if row is None:
+            raise LookupError("No default workflow; run sync_builtin_default() first")
+        return row
+
+    def get_builtin(self) -> WorkflowRow | None:
+        with make_session() as s:
+            return s.scalars(select(WorkflowRow).where(WorkflowRow.builtin.is_(True)).limit(1)).first()
+
+
+def _dumps(value: dict) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+class NodeRunRepository:
+    def start(self, record: NodeRunRecord) -> str:
+        row = NodeRun(
+            project_id=record.project_id,
+            scene_id=record.scene_id,
+            graph_node_id=record.graph_node_id,
+            node_type=record.node_type,
+            visit=record.visit,
+            status=record.status,
+            branch=record.branch,
+            started_at=record.started_at,
+            finished_at=record.finished_at,
+            summary_json=_dumps(record.summary),
+            artifacts_json=_dumps(record.artifacts),
+        )
+        with make_session() as s:
+            s.add(row)
+            s.commit()
+            return row.id
+
+    def finish(self, run_id: str, record: NodeRunRecord) -> None:
+        with make_session() as s:
+            row = s.get(NodeRun, run_id)
+            if row is None:
+                return
+            row.status = record.status
+            row.branch = record.branch
+            row.finished_at = record.finished_at
+            row.summary_json = _dumps(record.summary)
+            row.artifacts_json = _dumps(record.artifacts)
+            s.commit()
+
+    def list_for_project(self, project_id: str) -> list[NodeRun]:
+        with make_session() as s:
+            return s.scalars(
+                select(NodeRun).where(NodeRun.project_id == project_id).order_by(NodeRun.started_at, NodeRun.id)
+            ).all()
+
+    def close_running(self, reason: str) -> int:
+        with make_session() as s:
+            result = s.execute(
+                update(NodeRun)
+                .where(NodeRun.status == "running")
+                .values(status="failed", finished_at=datetime.now(timezone.utc).replace(tzinfo=None), summary_json=_dumps({"error": reason}))
+            )
+            s.commit()
+            return result.rowcount
+
+
 project_repo = ProjectRepository()
 scene_repo = SceneRepository()
 message_repo = MessageRepository()
+workflow_repo = WorkflowRepository()
+node_run_repo = NodeRunRepository()
