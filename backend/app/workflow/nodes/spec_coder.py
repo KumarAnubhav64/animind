@@ -20,7 +20,8 @@ class SpecCoderNode(NodeType):
     params = (MODEL_PARAM("coder_model"), PROMPT_PARAM("spec_coder"))
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
-        return await scene_graph.generate_spec(state)
+        update = await scene_graph.generate_spec(state)
+        return {**update, "spec_path": True}
 
     def artifacts(self, merged: dict, ctx: NodeContext) -> dict[str, str]:
         out = code_artifacts(merged, ctx)

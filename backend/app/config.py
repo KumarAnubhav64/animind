@@ -57,7 +57,6 @@ class Settings(BaseSettings):
     continuity_recent_specs: int = 2  # raw spec_json blocks fed to the next scene's generator
     max_scenes: int = 4
     max_narration_seconds: int = 35
-    max_storyboard_revisions: int = 2
 
     research_enabled: bool = True  # web-search the topic before the Writer plans
     research_results_per_query: int = 4

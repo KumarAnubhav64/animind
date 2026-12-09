@@ -29,7 +29,7 @@ Browser → FastAPI
    │
    ▼
 STUDIO (app/agents/studio_graph.py)
-   write → direct → review  (↺ revise up to max_storyboard_revisions=2)
+   write → direct → review  (↺ revise up to the Producer Review node's max_revisions=2)
    │
    ▼ persist Scene rows (title, narration, visual_description, status=pending)
    │

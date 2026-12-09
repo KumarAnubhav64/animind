@@ -15,7 +15,7 @@ class ResearcherNode(NodeType):
     requires = ("topic",)
     produces = ("research_brief",)
     params = (
-        ParamSpec(name="enabled", type="bool", default=True, label="Enabled", settings_key="research_enabled"),
+        ParamSpec(name="enabled", type="bool", default=None, label="Enabled", settings_key="research_enabled"),
     )
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:

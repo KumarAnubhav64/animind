@@ -16,7 +16,7 @@ from app.services.storyboard_service import for_each_scene_params
 from app.storage import project_dir, resolve_stored, to_stored
 from app.workflow.registry import get_node_type, load_builtin_nodes
 from app.workflow.runner import run_scene_workflow
-from app.workflow.store import load_default_workflow, snapshot_for
+from app.workflow.store import effective_node_param, load_default_workflow, snapshot_for
 from app.workflow.types import Workflow
 
 logger = logging.getLogger("animind.production")
@@ -323,22 +323,29 @@ async def _produce_sequential(
     return results
 
 
+def _voiceover_enabled(wf: Workflow | None, project_id: str) -> bool:
+    """Effective voiceover ``enabled`` of the workflow the scene will run (the
+    project snapshot when ``wf`` is None); the env setting when unresolved."""
+    value = None
+    try:
+        if wf is None:
+            project = project_repo.get(project_id)
+            wf = snapshot_for(project) if project is not None else load_default_workflow()
+        value = effective_node_param(wf, "voiceover", "enabled", absent=False)
+    except Exception:  # noqa: BLE001 - the scene run below reports a broken snapshot
+        logger.warning("could not resolve voiceover for project %s", project_id, exc_info=True)
+    return get_settings().tts_enabled if value is None else bool(value)
+
+
 async def produce_scene(
     scene: Scene, context: str = "", recent_specs: str = "", workflow: Workflow | None = None
 ) -> bool:
     """Run the workflow's scene graph for one scene and persist results."""
     _reset_scene(scene)
-    scene_repo.update(
-        scene.id,
-        status="tts" if get_settings().tts_enabled else "coding",
-    )
-    await _publish_scene_status(
-        scene.project_id,
-        scene.id,
-        "tts" if get_settings().tts_enabled else "coding",
-    )
-
     wf: Workflow | None = workflow
+    first_status = "tts" if _voiceover_enabled(wf, scene.project_id) else "coding"
+    scene_repo.update(scene.id, status=first_status)
+    await _publish_scene_status(scene.project_id, scene.id, first_status)
 
     async def on_update(event: dict):
         graph_node_id = event["graph_node_id"]

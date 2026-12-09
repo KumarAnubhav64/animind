@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from app.db.models import Project, WorkflowRow
 from app.db.repositories import workflow_repo
+from app.workflow.registry import get_node_type, load_builtin_nodes
 from app.workflow.types import Workflow
 from app.workflow.validator import validate_workflow
 
@@ -50,3 +52,15 @@ def snapshot_for(project: Project) -> Workflow:
         return Workflow.model_validate_json(project.workflow_snapshot)
     row = workflow_repo.get_builtin() or sync_builtin_default()
     return Workflow.model_validate_json(row.graph_json)
+
+
+def effective_node_param(wf: Workflow, node_type: str, name: str, *, absent: Any = None) -> Any:
+    """Effective value of ``name`` on the workflow's first ``node_type`` node:
+    the explicit param, else the env setting an unset param inherits, else the
+    param default. ``absent`` when the workflow has no such node."""
+    nodes = [n for n in wf.nodes if n.type == node_type]
+    if not nodes:
+        return absent
+    load_builtin_nodes()
+    cls = get_node_type(node_type)
+    return cls.effective_param(cls.resolve_params(nodes[0].params), name)

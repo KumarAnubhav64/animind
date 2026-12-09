@@ -23,9 +23,12 @@ def node(t):
     "merged,visit,expected",
     [
         ({"error": None}, 1, "ok"),
-        ({"error": "x", "spec_json": "{}"}, 5, "gave_up"),
-        ({"error": "x", "spec_json": "{}", "fell_back": False}, 1, "error_spec"),
-        ({"error": "x", "spec_json": "{}", "fell_back": True}, 1, "error"),
+        ({"error": "x", "spec_path": True}, 5, "gave_up"),
+        ({"error": "x", "spec_path": True, "fell_back": False}, 1, "error_spec"),
+        # fix_code clears spec_json; the spec path still routes to the fallback coder
+        ({"error": "x", "spec_path": True, "spec_json": None}, 1, "error_spec"),
+        ({"error": "x", "spec_path": True, "fell_back": True}, 1, "error"),
+        ({"error": "x", "spec_json": "{}"}, 1, "error"),
         ({"error": "x", "spec_json": None}, 1, "error"),
     ],
 )
@@ -195,8 +198,19 @@ def test_spec_coder_artifacts(tmp_path):
     assert (tmp_path / "runs" / "sc-1.spec.json").read_text() == "{}"
 
 
-def test_render_artifacts():
-    assert node("render").artifacts({"video_path": "/v.mp4"}, ctx()) == {"video": "/v.mp4"}
+def test_render_artifacts_copy_video_per_visit(tmp_path):
+    n = node("render")
+    video = tmp_path / "scene.mp4"
+    assert n.artifacts({"video_path": str(video)}, ctx(1, tmp_path, "r")) == {}  # no file yet
+    video.write_bytes(b"visit-1")
+    assert n.artifacts({"video_path": str(video)}, ctx()) == {}  # no workdir
+    out = n.artifacts({"video_path": str(video)}, ctx(1, tmp_path, "r"))
+    assert Path(out["video"]) == tmp_path / "runs" / "r-1.mp4"
+    video.write_bytes(b"visit-2")  # the next render overwrites the scene video
+    n.artifacts({"video_path": str(video)}, ctx(2, tmp_path, "r"))
+    assert (tmp_path / "runs" / "r-1.mp4").read_bytes() == b"visit-1"
+    assert (tmp_path / "runs" / "r-2.mp4").read_bytes() == b"visit-2"
+    assert n.artifacts({"video_path": None}, ctx(3, tmp_path, "r")) == {}
 
 
 def test_all_scene_types_registered():

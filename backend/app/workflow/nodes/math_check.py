@@ -18,7 +18,7 @@ class MathCheckNode(NodeType):
     produces = ("spec_json", "code")
     params = (
         ParamSpec(
-            name="enabled", type="bool", default=True, label="Enabled", settings_key="math_expert_enabled"
+            name="enabled", type="bool", default=None, label="Enabled", settings_key="math_expert_enabled"
         ),
     )
 

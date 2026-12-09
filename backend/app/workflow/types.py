@@ -8,6 +8,8 @@ from typing import Any, Awaitable, Callable, ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
+from app.config import get_settings
+
 Scope = Literal["studio", "scene", "project"]
 Kind = Literal["graph", "orchestrated"]
 
@@ -137,6 +139,16 @@ class NodeType(ABC):
             for s in cls.params
             if s.settings_key and params.get(s.name) is not None
         }
+
+    @classmethod
+    def effective_param(cls, params: dict, name: str) -> Any:
+        """The param's value, or the env setting it inherits when unset (None)."""
+        value = params.get(name)
+        if value is None:
+            spec = next((s for s in cls.params if s.name == name), None)
+            if spec is not None and spec.settings_key:
+                value = getattr(get_settings(), spec.settings_key, None)
+        return value
 
     @classmethod
     def prompt_map(cls, params: dict) -> dict[str, str | None]:

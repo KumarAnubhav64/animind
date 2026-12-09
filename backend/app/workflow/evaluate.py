@@ -18,6 +18,7 @@ from app.db.session import init_db
 from app.services import production_service, storyboard_service
 from app.workflow.store import sync_builtin_default
 from app.workflow.types import Workflow
+from app.workflow.validator import validate_workflow
 
 COLUMNS = [
     "topic", "project_id", "scene_idx", "scene_status", "render_visits", "fixer_visits",
@@ -46,6 +47,10 @@ def resolve_workflow(spec: str) -> tuple[Workflow, str]:
         if not path.is_file():
             raise SystemExit(f"Workflow file not found: {spec}")
         wf = Workflow.model_validate_json(path.read_text(encoding="utf-8"))
+        issues = validate_workflow(wf)
+        if issues:
+            lines = "\n".join(f"  - [{i.code}] {i.message}" for i in issues)
+            raise SystemExit(f"Invalid workflow {path}:\n{lines}")
         wid = _upsert_named(f"eval:{path.stem}", wf)
         return wf, wid
     else:

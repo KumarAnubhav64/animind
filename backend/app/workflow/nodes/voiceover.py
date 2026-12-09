@@ -17,11 +17,12 @@ class VoiceoverNode(NodeType):
     requires = ("narration",)
     produces = ("audio_path", "audio_duration", "muted")
     params = (
-        ParamSpec(name="enabled", type="bool", default=True, label="Enabled"),
-        ParamSpec(name="voice", type="str", default="autumn", label="Voice", settings_key="tts_voice"),
+        # default None inherits the env setting (ANIMIND_TTS_ENABLED / ANIMIND_TTS_VOICE)
+        ParamSpec(name="enabled", type="bool", default=None, label="Enabled", settings_key="tts_enabled"),
+        ParamSpec(name="voice", type="str", default=None, label="Voice", settings_key="tts_voice"),
     )
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
-        if not params.get("enabled", True):
+        if self.effective_param(params, "enabled") is False:
             return {}
         return await scene_graph.synth_tts(state)

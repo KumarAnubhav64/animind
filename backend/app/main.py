@@ -10,7 +10,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.config import get_settings
 from app.db import init_db, message_repo, project_repo, scene_repo
-from app.db.repositories import node_run_repo
+from app.db.repositories import node_run_repo, workflow_repo
 from app.pipeline.events import forget, history, subscribe, unsubscribe
 from app.schemas import MessageCreate, MessageOut, ProjectCreate, ProjectOut, ProjectSummary, SceneOut, SceneUpdate
 from app.services import job_manager, production_service
@@ -18,7 +18,8 @@ from app.services.storyboard_service import create_project as persist_project
 from app.services.media_cleanup import delete_project_media
 from app.services.storyboard_service import cancel_storyboard, start_storyboard
 from app.storage import resolve_stored
-from app.workflow.store import sync_builtin_default
+from app.workflow.store import effective_node_param, load_default_workflow, sync_builtin_default
+from app.workflow.types import Workflow
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("animind")
@@ -201,34 +202,57 @@ async def event_history(project_id: str):
     return {"events": history(project_id)}
 
 
+def _default_workflow() -> tuple[str | None, str, Workflow]:
+    """(id, name, graph) of the default workflow; the built-in file before the DB sync."""
+    try:
+        row = workflow_repo.get_default()
+    except LookupError:
+        wf = load_default_workflow()
+        return None, wf.name, wf
+    return row.id, row.name, Workflow.model_validate_json(row.graph_json)
+
+
 @app.get("/api/config")
 async def public_config():
+    """Effective settings of the default workflow: a param set on the workflow
+    wins; an unset param reports the env setting it inherits."""
     settings = get_settings()
+    workflow_id, workflow_name, wf = _default_workflow()
+
+    def param(node_type: str, name: str, absent=None):
+        return effective_node_param(wf, node_type, name, absent=absent)
+
+    vision_enabled = bool(param("vision_qa", "enabled", absent=False))
+    math_enabled = bool(param("math_check", "enabled", absent=False))
+    spec_mode = any(n.type == "spec_coder" for n in wf.nodes)
+    raw_mode = any(n.type == "raw_coder" for n in wf.nodes)
+    coder_type = "spec_coder" if spec_mode else "raw_coder"
     return {
+        "workflow": {"id": workflow_id, "name": workflow_name},
         "models": {
-            "planner": settings.planner_model,
-            "coder": settings.coder_model,
-            "fixer": settings.fixer_model,
+            "planner": param("writer", "model") or settings.planner_model,
+            "coder": param(coder_type, "model") or settings.coder_model,
+            "fixer": param("fixer", "model") or settings.fixer_model,
             "fallback": settings.fallback_model,
-            "vision": settings.vision_model if settings.vision_critique else None,
+            "vision": settings.vision_model if vision_enabled else None,
         },
         "tts": {
-            "enabled": settings.tts_enabled,
+            "enabled": bool(param("voiceover", "enabled", absent=False)),
             "model": settings.tts_model,
-            "voice": settings.tts_voice,
+            "voice": param("voiceover", "voice") or settings.tts_voice,
             "fallback": "muted animation with burned-in captions",
         },
-        "codegen_mode": settings.codegen_mode,
+        "codegen_mode": "spec" if spec_mode else ("raw" if raw_mode else settings.codegen_mode),
         "sequential_scenes": settings.sequential_scenes,
         "math_expert": {
-            "enabled": settings.math_expert_enabled,
+            "enabled": math_enabled,
             "max_attempts": settings.math_expert_max_attempts,
             "model": settings.math_expert_model
             or settings.premium_model
             or settings.fixer_model,
         },
         "vision": {
-            "enabled": settings.vision_critique,
+            "enabled": vision_enabled,
             "frames": settings.vision_max_frames,
             "width": settings.vision_frame_width,
             "fallback": settings.vision_model_fallback,

@@ -152,3 +152,24 @@ def test_resolve_workflow_variants(isolated_storage, tmp_path):
     assert resolve_workflow(wid)[1] == wid
     with pytest.raises(SystemExit):
         resolve_workflow("nope")
+
+
+def test_resolve_workflow_rejects_invalid_json_workflow(isolated_storage, tmp_path):
+    from app.db.repositories import workflow_repo
+    from app.db.session import init_db
+    from app.workflow.evaluate import resolve_workflow
+    from app.workflow.store import load_default_workflow, sync_builtin_default
+
+    init_db()
+    sync_builtin_default()
+    wf = load_default_workflow()
+    wf.edges = [e for e in wf.edges if e.source != "render"]  # render branches left unconnected
+    path = tmp_path / "broken.json"
+    path.write_text(wf.model_dump_json(), encoding="utf-8")
+    before = len(workflow_repo.list())
+    with pytest.raises(SystemExit) as exc:
+        resolve_workflow(str(path))
+    msg = str(exc.value)
+    assert msg.startswith(f"Invalid workflow {path}:")
+    assert "render" in msg.lower()
+    assert len(workflow_repo.list()) == before  # nothing saved

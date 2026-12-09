@@ -19,6 +19,8 @@ from pydantic import BaseModel
 from app.agents.scene_graph import SceneState
 from app.agents.studio_graph import StudioState
 from app.config import settings_overlay
+from app.pipeline.events import ActiveNodeRun, current_node_run
+from app.storage import to_stored
 from app.workflow.overrides import prompt_overrides
 from app.workflow.registry import Registry, default_registry, load_builtin_nodes
 from app.workflow.types import NodeContext, NodeRunRecord, NodeType, RunRecorder, Workflow, WorkflowNode
@@ -41,6 +43,8 @@ class SceneRunState(SceneState, total=False):
     # produced by critique_node; must be channels or LangGraph drops them
     qa_warning: str | None
     qa_issues: list[str]
+    # set by spec_coder; render routes errors on the spec path to the fallback coder
+    spec_path: bool
 
 
 class RunContext(BaseModel):
@@ -143,6 +147,15 @@ def _router(nid: str):
     return route
 
 
+def _stored(path: str) -> str:
+    """Artifact path as stored in ``node_runs``: relative to the media root like
+    every other stored media path; absolute when it lives outside the root."""
+    try:
+        return to_stored(path) or path
+    except ValueError:
+        return str(Path(path).resolve())
+
+
 def _clip(value: Any) -> Any:
     if isinstance(value, str):
         return value[:_MAX_TEXT]
@@ -158,7 +171,7 @@ def _make_node(node: WorkflowNode, cls: type[NodeType], rctx: RunContext, record
     overrides = cls.settings_overrides(params)
     prompts = cls.prompt_map(params)
     terminal = not cls.branches
-    disabled = any(s.name == "enabled" for s in cls.params) and params.get("enabled") is False
+    has_enabled = any(s.name == "enabled" for s in cls.params)
 
     async def record(visit: int, status: str, started: datetime, *, branch: str | None = None,
                      summary: dict | None = None, artifacts: dict | None = None) -> None:
@@ -189,19 +202,25 @@ def _make_node(node: WorkflowNode, cls: type[NodeType], rctx: RunContext, record
         started = datetime.now(timezone.utc)
         await record(visit, "running", started)
         try:
-            with settings_overlay(**overrides), prompt_overrides(prompts):
-                update = await impl.run(state, params, nctx) or {}
+            token = current_node_run.set(ActiveNodeRun(nid, visit))
+            try:
+                with settings_overlay(**overrides), prompt_overrides(prompts):
+                    update = await impl.run(state, params, nctx) or {}
+            finally:
+                current_node_run.reset(token)
             merged = {**state, **update}
             # choose_branch and artifacts run outside the settings and prompt overlays.
             branch = None if terminal else impl.choose_branch(merged, params, nctx)
-            artifacts = impl.artifacts(merged, nctx)
+            artifacts = {k: _stored(v) for k, v in impl.artifacts(merged, nctx).items()}
         except asyncio.CancelledError:
             await record(visit, "failed", started, summary={"error": "cancelled"})
             raise
         except Exception as exc:
             await record(visit, "failed", started, summary={"error": str(exc)[:_MAX_TEXT]})
             raise
-        status = "skipped" if disabled else "done"
+        # Skipped only on an explicit False: the param, or the env setting an unset
+        # (None) param inherits. Read at run time so env changes are honoured.
+        status = "skipped" if has_enabled and cls.effective_param(params, "enabled") is False else "done"
         summary = {k: _clip(update[k]) for k in SUMMARY_KEYS if update.get(k) is not None}
         await record(visit, status, started, branch=branch, summary=summary, artifacts=artifacts)
         out = {**update, "visits": {**visits, nid: visit}}

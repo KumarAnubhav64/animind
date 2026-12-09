@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -259,7 +260,8 @@ def test_recorder_receives_running_then_done_with_branch(reg):
     assert all(r.finished_at is not None and r.finished_at >= r.started_at for r in done)
     assert done[2].summary == {"error": "boom 1"}
     assert done[3].summary == {"attempts": 1}
-    assert done[4].artifacts == {"video": "render.mp4"}
+    # outside the media root: stored absolute (resolve_stored honours absolute paths)
+    assert done[4].artifacts == {"video": str(Path("render.mp4").resolve())}
     assert done[4].summary == {}  # None values are dropped
 
 

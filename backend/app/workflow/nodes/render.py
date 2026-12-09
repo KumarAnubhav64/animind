@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 from app.agents import scene_graph
+from app.workflow.nodes._scene_common import runs_dir
 from app.workflow.registry import register
 from app.workflow.types import NodeContext, NodeType, ParamSpec
 
@@ -28,10 +32,19 @@ class RenderNode(NodeType):
             return "ok"
         if ctx.visit >= params.get("max_attempts", 5):
             return "gave_up"
-        if merged.get("spec_json") and not merged.get("fell_back"):
+        # Parity with the old after_render: on the spec path, until the fallback
+        # coder has run. spec_json alone is not enough, since fix_code clears it.
+        if merged.get("spec_path") and not merged.get("fell_back"):
             return "error_spec"
         return "error"
 
     def artifacts(self, merged: dict, ctx: NodeContext) -> dict[str, str]:
+        """Copy this visit's video to runs/<graph_node_id>-<visit>.mp4: the next
+        render overwrites the scene video, so each visit keeps its own copy."""
         v = merged.get("video_path")
-        return {"video": str(v)} if v else {}
+        d = runs_dir(ctx) if v and Path(v).is_file() else None
+        if d is None:
+            return {}
+        dest = d / f"{ctx.graph_node_id}-{ctx.visit}.mp4"
+        shutil.copyfile(v, dest)
+        return {"video": str(dest)}

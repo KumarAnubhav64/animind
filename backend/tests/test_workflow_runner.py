@@ -63,6 +63,7 @@ class SceneStubs:
         self.render_always_fail = render_always_fail
         self.qa_reject = qa_reject
         self.fail_scene_ids = set(fail_scene_ids)
+        self.render_fail_at: set[int] = set()
         self._counts: dict[tuple[str, str], int] = {}
         for name in ("synth_tts", "generate_spec", "mathcheck", "render_node", "merge_node",
                      "critique_node", "fix_code", "fallback_codegen", "accept_node", "fail_node"):
@@ -95,7 +96,8 @@ class SceneStubs:
 
     async def render_node(self, state):
         n = self._hit("render", state)
-        if self.render_always_fail or n <= self.render_fail or state["scene_id"] in self.fail_scene_ids:
+        if (self.render_always_fail or n <= self.render_fail or n in self.render_fail_at
+                or state["scene_id"] in self.fail_scene_ids):
             return {"error": f"boom {n}", "video_path": None, "status": "rendering"}
         return {"error": None, "video_path": str(self._dir(state) / "render.mp4"), "status": "merging"}
 
@@ -113,7 +115,9 @@ class SceneStubs:
 
     async def fix_code(self, state):
         self._hit("fixer", state)
-        return {"code": "fixed-code", "attempts": state["attempts"] + 1, "status": "rendering"}
+        # The real fix_code clears spec_json (the fixed code is raw Manim).
+        return {"code": "fixed-code", "attempts": state["attempts"] + 1, "status": "rendering",
+                "spec_json": None}
 
     async def fallback_codegen(self, state):
         self._hit("fallback_coder", state)
@@ -180,6 +184,20 @@ def test_default_scene_qa_reject_then_pass(db, monkeypatch):
                            "fixer", "render", "merge", "vision_qa", "accept_scene"]
     assert result["status"] == "ready"
     assert result["manim_code"] == "fixed-code"
+
+
+def test_default_scene_qa_reject_then_render_error_falls_back(db, monkeypatch):
+    # Parity with the old after_render: on the spec path, a render error goes to
+    # the fallback coder even after the fixer cleared spec_json.
+    stubs = SceneStubs(monkeypatch, qa_reject=1)
+    stubs.render_fail_at = {2}
+    p = _project()
+    result = _run(_run_scene(_scene(p.id)))
+    assert stubs.calls == ["voiceover", "spec_coder", "math_check", "render", "merge", "vision_qa",
+                           "fixer", "render", "fallback_coder", "render", "merge", "vision_qa",
+                           "accept_scene"]
+    assert result["status"] == "ready"
+    assert result["manim_code"] == "raw-code"
 
 
 def test_default_scene_render_gives_up_after_5(db, monkeypatch):
@@ -490,3 +508,239 @@ def test_stop_on_failure_false_keeps_producing_and_project_fails(db, monkeypatch
     project = project_repo.get(p.id)
     assert project.status == "failed"
     assert "1" in project.error
+
+
+# --- env settings inherited by default params (final review item 2) --------------------
+
+def test_settings_keyed_params_default_to_none():
+    from app.workflow.registry import default_registry, load_builtin_nodes
+
+    load_builtin_nodes()
+    keep = {("for_each_scene", "max_scenes")}  # router limit owned by the workflow
+    for cls in default_registry.all():
+        for spec in cls.params:
+            if spec.settings_key and (cls.type, spec.name) not in keep:
+                assert spec.default is None, (cls.type, spec.name)
+                assert spec.settings_key not in cls.settings_overrides(cls.resolve_params({}))
+
+
+def test_env_vision_critique_false_respected_by_default_workflow(db, monkeypatch):
+    from app.config import get_settings
+    from app.db.repositories import node_run_repo
+
+    stubs = SceneStubs(monkeypatch)
+    seen = []
+
+    async def critique(state):
+        stubs.calls.append("vision_qa")
+        seen.append(get_settings().vision_critique)
+        return {"critiqued": True, "error": None}
+
+    monkeypatch.setattr(scene_graph, "critique_node", critique)
+    monkeypatch.setenv("ANIMIND_VISION_CRITIQUE", "false")
+    get_settings.cache_clear()
+    p = _project()
+    result = _run(_run_scene(_scene(p.id)))
+    assert seen == [False]
+    assert result["status"] == "ready"
+    runs = {r.graph_node_id: r for r in node_run_repo.list_for_project(p.id)}
+    assert runs["vision_qa"].status == "skipped"
+    assert runs["render"].status == "done"
+
+
+@pytest.mark.parametrize(
+    "env,stub,attr",
+    [
+        ("ANIMIND_MATH_EXPERT_ENABLED", "mathcheck", "math_expert_enabled"),
+        ("ANIMIND_TTS_VOICE", "synth_tts", "tts_voice"),
+    ],
+)
+def test_env_scene_settings_respected_by_default_workflow(db, monkeypatch, env, stub, attr):
+    from app.config import get_settings
+
+    stubs = SceneStubs(monkeypatch)
+    seen = []
+    original = getattr(stubs, stub)
+
+    async def spy(state):
+        seen.append(getattr(get_settings(), attr))
+        return await original(state)
+
+    monkeypatch.setattr(scene_graph, stub, spy)
+    value = "diana" if attr == "tts_voice" else "false"
+    monkeypatch.setenv(env, value)
+    get_settings.cache_clear()
+    p = _project()
+    _run(_run_scene(_scene(p.id)))
+    assert seen == ["diana" if attr == "tts_voice" else False]
+
+
+def test_env_tts_disabled_respected_by_default_workflow(db, monkeypatch):
+    from app.config import get_settings
+    from app.db.repositories import node_run_repo, scene_repo
+    from app.pipeline.events import history
+    from app.services import production_service
+
+    stubs = SceneStubs(monkeypatch)
+    monkeypatch.setenv("ANIMIND_TTS_ENABLED", "false")
+    get_settings.cache_clear()
+    p = _project()
+    s = _scene(p.id)
+    assert _run(production_service.produce_scene(s)) is True
+    assert "voiceover" not in stubs.calls
+    runs = {r.graph_node_id: r for r in node_run_repo.list_for_project(p.id)}
+    assert runs["voiceover"].status == "skipped"
+    statuses = [e["status"] for e in history(p.id) if e.get("type") == "scene" and e.get("scene_id") == s.id]
+    assert statuses and statuses[0] == "coding"
+    assert scene_repo.get(s.id).status == "ready"
+
+
+def test_first_scene_status_follows_snapshot_voiceover(db, monkeypatch):
+    from app.pipeline.events import history
+    from app.services import production_service
+    from app.workflow.store import load_default_workflow
+
+    SceneStubs(monkeypatch)
+    wf = load_default_workflow()
+    wf.node("voiceover").params["enabled"] = False
+    p = _project(workflow_snapshot=json.dumps(wf.model_dump(mode="json")))
+    s = _scene(p.id)
+    assert _run(production_service.produce_scene(s)) is True  # tts_enabled is True in env
+    statuses = [e["status"] for e in history(p.id) if e.get("type") == "scene" and e.get("scene_id") == s.id]
+    assert statuses[0] == "coding"
+
+
+def test_env_research_disabled_respected_by_default_workflow(db, monkeypatch):
+    from app.config import get_settings, settings_overlay
+    from app.workflow.nodes import researcher
+    from app.workflow.registry import get_node_type
+    from app.workflow.store import load_default_workflow
+    from app.workflow.types import NodeContext
+
+    seen = []
+
+    async def fake_research(state):
+        seen.append(get_settings().research_enabled)
+        return {"research_brief": None}
+
+    monkeypatch.setattr(researcher, "research_node", fake_research)
+    monkeypatch.setenv("ANIMIND_RESEARCH_ENABLED", "false")
+    get_settings.cache_clear()
+    cls = get_node_type("researcher")
+    params = cls.resolve_params(load_default_workflow().node("researcher").params)
+    with settings_overlay(**cls.settings_overrides(params)):
+        _run(cls().run({"topic": "t"}, params, NodeContext(graph_node_id="researcher", visit=1)))
+    assert seen == [False]
+
+
+def test_api_config_reports_effective_values(db, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app.config import get_settings
+    from app.db.repositories import workflow_repo
+    from app.workflow.types import Workflow
+
+    monkeypatch.setenv("ANIMIND_VISION_CRITIQUE", "false")
+    monkeypatch.setenv("ANIMIND_TTS_VOICE", "diana")
+    monkeypatch.setenv("ANIMIND_MATH_EXPERT_ENABLED", "false")
+    get_settings.cache_clear()
+    with TestClient(main.app) as client:
+        cfg = client.get("/api/config").json()
+    assert cfg["workflow"]["name"] == "Default"
+    assert cfg["vision"]["enabled"] is False
+    assert cfg["models"]["vision"] is None
+    assert cfg["tts"]["voice"] == "diana"
+    assert cfg["tts"]["enabled"] is True
+    assert cfg["math_expert"]["enabled"] is False
+    assert cfg["codegen_mode"] == "spec"
+
+    # An explicit param on the default workflow wins over the env.
+    row = workflow_repo.get_default()
+    wf = Workflow.model_validate_json(row.graph_json)
+    wf.node("vision_qa").params["enabled"] = True
+    wf.node("voiceover").params["voice"] = "troy"
+    workflow_repo.update(row.id, name="Mine", graph_json=json.dumps(wf.model_dump(mode="json")))
+    with TestClient(main.app) as client:
+        cfg = client.get("/api/config").json()
+    assert cfg["workflow"]["name"] == "Mine"
+    assert cfg["vision"]["enabled"] is True
+    assert cfg["models"]["vision"] == get_settings().vision_model
+    assert cfg["tts"]["voice"] == "troy"
+
+
+# --- artifacts (final review item 3) -----------------------------------------------------
+
+def test_node_run_artifacts_are_media_relative_and_per_visit(db, monkeypatch):
+    from app.db.repositories import node_run_repo
+
+    stubs = SceneStubs(monkeypatch, qa_reject=1)
+    original = stubs.render_node
+
+    async def render(state):
+        out = await original(state)
+        if out["video_path"]:
+            path = SceneStubs._dir(state) / "render.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"render {stubs.calls.count('render')}")
+        return out
+
+    monkeypatch.setattr(scene_graph, "render_node", render)
+    p = _project()
+    s = _scene(p.id)
+    _run(_run_scene(s))
+    runs = {(r.graph_node_id, r.visit): json.loads(r.artifacts_json) for r in node_run_repo.list_for_project(p.id)}
+    base = f"{p.id}/scenes/{s.id}/runs"
+    assert runs[("render", 1)] == {"video": f"{base}/render-1.mp4"}
+    assert runs[("render", 2)] == {"video": f"{base}/render-2.mp4"}
+    assert runs[("spec_coder", 1)] == {"code": f"{base}/spec_coder-1.py", "spec": f"{base}/spec_coder-1.spec.json"}
+    assert runs[("fixer", 1)] == {"code": f"{base}/fixer-1.py"}
+    from app.storage import resolve_stored
+
+    assert resolve_stored(runs[("render", 1)]["video"]).read_text() == "render 1"
+    assert resolve_stored(runs[("render", 2)]["video"]).read_text() == "render 2"
+
+
+# --- events carry the node run (final review item 4) -------------------------------------
+
+def test_studio_node_publish_carries_graph_node_id(db, monkeypatch):
+    import app.workflow.nodes.director as director
+    import app.workflow.nodes.writer as writer
+    from app.agents import studio_graph
+    from app.pipeline.events import history, publish
+    from app.prompts.writer import ScriptOutline
+    from app.workflow.runner import run_studio_workflow
+    from app.workflow.store import load_default_workflow
+
+    stubs = StudioStubs(monkeypatch, approve_on=2)
+
+    async def fake_structured(llm, messages, schema, **k):
+        return ScriptOutline.model_construct(key_ideas=["buoyancy"])
+
+    # the real writer agent publishes its own "Outlined ..." workflow event
+    monkeypatch.setattr(writer, "write_node", studio_graph.write_node)
+    monkeypatch.setattr(studio_graph, "structured_call", fake_structured)
+    monkeypatch.setattr(studio_graph, "planner_llm", lambda: None)
+
+    async def direct(state):
+        out = await stubs.direct(state)
+        await publish(state["project_id"], {"type": "storyboard", "project_id": state["project_id"]})
+        await publish(state["project_id"], {"type": "workflow", "node": "direct", "graph_node_id": "keep",
+                                            "visit": 42})
+        return out
+
+    monkeypatch.setattr(director, "direct_node", direct)
+    p = _project()
+    _run(run_studio_workflow(load_default_workflow(), p.id, "Why boats float", "beginner", None))
+    _run(publish(p.id, {"type": "workflow", "node": "after"}))
+
+    events = history(p.id)
+    (written,) = [e for e in events if e.get("node") == "write"]
+    assert (written["graph_node_id"], written["visit"]) == ("writer", 1)
+    assert written["agent"] == "Writer"
+    storyboard = [e for e in events if e["type"] == "storyboard"]
+    assert storyboard and all("graph_node_id" not in e and "visit" not in e for e in storyboard)
+    kept = [e for e in events if e.get("node") == "direct"]
+    assert [(e["graph_node_id"], e["visit"]) for e in kept] == [("keep", 42), ("keep", 42)]
+    (after,) = [e for e in events if e.get("node") == "after"]
+    assert "graph_node_id" not in after and "visit" not in after

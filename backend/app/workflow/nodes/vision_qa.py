@@ -29,7 +29,7 @@ class VisionQANode(NodeType):
     branches = ("pass", "reject", "gave_up")
     loop_limits = {"reject": "max_attempts"}
     params = (
-        ParamSpec(name="enabled", type="bool", default=True, label="Enabled", settings_key="vision_critique"),
+        ParamSpec(name="enabled", type="bool", default=None, label="Enabled", settings_key="vision_critique"),
         ParamSpec(name="max_attempts", type="int", default=3, label="Max attempts", min=1, max=6),
     )
 
