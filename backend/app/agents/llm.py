@@ -327,9 +327,12 @@ def _backup_groq(
 
 
 @lru_cache
+def _planner_llm_for(model: str) -> ChatGroq:
+    return _groq(model, 0.6, max_tokens=_PLANNER_MAX_TOKENS)
+
+
 def planner_llm() -> ChatGroq:
-    s = get_settings()
-    return _groq(s.planner_model, 0.6, max_tokens=_PLANNER_MAX_TOKENS)
+    return _planner_llm_for(get_settings().planner_model)
 
 
 @lru_cache

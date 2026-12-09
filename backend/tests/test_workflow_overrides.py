@@ -63,3 +63,38 @@ def test_coder_llm_follows_model_overlay():
     with settings_overlay(coder_model="m-x"):
         assert coder_llm().model_name == "m-x"
     assert coder_llm().model_name == base
+
+
+def test_planner_llm_follows_model_overlay():
+    from app.agents.llm import planner_llm
+
+    base = get_settings().planner_model
+    with settings_overlay(planner_model="p-x"):
+        assert planner_llm().model_name == "p-x"
+    assert planner_llm().model_name == base
+
+
+def test_spec_llm_follows_model_overlay():
+    from app.agents.llm import spec_llm
+
+    base = get_settings().coder_model
+    with settings_overlay(coder_model="s-x"):
+        assert spec_llm().model_name == "s-x"
+    assert spec_llm().model_name == base
+
+
+def test_fallback_llm_follows_model_overlay():
+    from app.agents.llm import fallback_llm
+
+    base = get_settings().fallback_model
+    with settings_overlay(fallback_model="f-x"):
+        assert fallback_llm().model_name == "f-x"
+    assert fallback_llm().model_name == base
+
+
+def test_overlay_rejects_unknown_key():
+    import pytest
+
+    with pytest.raises(ValueError, match="max_scene_retrys"):
+        with settings_overlay(max_scene_retrys=2):
+            pass

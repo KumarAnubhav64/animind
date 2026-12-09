@@ -103,6 +103,9 @@ get_settings.cache_clear = _base_settings.cache_clear  # type: ignore[attr-defin
 @contextmanager
 def settings_overlay(**values):
     """Temporarily override settings for the current task/context."""
+    for key in values:
+        if key not in Settings.model_fields:
+            raise ValueError(f"settings_overlay: unknown setting {key!r}")
     merged = {**(_overlay.get() or {}), **values}
     token = _overlay.set(merged)
     try:
