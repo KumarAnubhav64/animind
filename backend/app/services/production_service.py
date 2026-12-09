@@ -1,11 +1,11 @@
 """Production service: async pipeline over scenes (produce, regenerate, stitch)."""
 
 import asyncio
-from collections.abc import Awaitable
 import json
 import logging
 import os
 import uuid
+from collections.abc import Awaitable
 from pathlib import Path
 
 from app.config import get_settings
@@ -545,7 +545,10 @@ async def produce_project(project_id: str, *, scene_timeout: float | None = None
         _reset_scenes(scenes)
 
         if settings.sequential_scenes:
-            results = await _produce_sequential(scenes, scene_timeout=scene_timeout)
+            if scene_timeout is None:
+                results = await _produce_sequential(scenes)
+            else:
+                results = await _produce_sequential(scenes, scene_timeout=scene_timeout)
             if not all(results.get(scene.idx, False) for scene in scenes):
                 failed = [
                     str(scene.idx + 1)
