@@ -9,6 +9,7 @@ import json
 import math
 import textwrap
 from pathlib import Path
+from typing import Literal
 
 from app.pipeline.renderer import LAYOUT_HELPERS_SOURCE
 from app.schemas.spec import LayoutRegion, SceneLayout, SceneSpec, SpecAction
@@ -107,10 +108,60 @@ def _color(color: str | None, default: str = "WHITE") -> str:
     return COLORS.get((color or "").lower(), default)
 
 
+# Tag contract (v1_tags and v2 modes): every spec object's mobject carries its
+# spec id and kind so the geometry probe can map bounds back to the spec. One
+# line on purpose: stripping lines containing `_tag(` from v1_tags output must
+# give back the v1 output exactly.
+TAG_HELPER_SOURCE = (
+    "def _tag(m, spec_id, kind): m.spec_id = spec_id; m.spec_kind = kind; return m\n"
+)
+
+
+def _shape_constructor(shape: str, color: str, scale: float) -> tuple[str, bool]:
+    """Manim constructor for a v1 shape name -> (expression, is_3d). Unknown
+    names fall back to a circle."""
+    # 2D shapes
+    constructors_2d = {
+        "circle": f"Circle(radius=0.9 * {scale:.2f}, color={color})",
+        "square": f"Square(side_length=1.6 * {scale:.2f}, color={color})",
+        "dot": f"Dot(radius=0.15 * {scale:.2f}, color={color})",
+        "triangle": f"Triangle(radius=0.9 * {scale:.2f}, color={color})",
+        "diamond": f"Polygon([0,1,0],[1,0,0],[0,-1,0],[-1,0,0], color={color}).scale({scale:.2f})",
+        "ring": f"Circle(radius=0.9 * {scale:.2f}, color={color}).set_stroke(width=6)",
+        "arrow": f"Arrow(ORIGIN, UP * 2.0 * {scale:.2f}, color={color}, buff=0, stroke_width=4, max_tip_length_to_length_ratio=0.35)",
+    }
+    # 3D shapes
+    constructors_3d = {
+        "sphere": f"Sphere(radius=0.9 * {scale:.2f}, color={color}, resolution=(24, 24))",
+        "cube": f"Cube(side_length=1.4 * {scale:.2f}, color={color})",
+        "cylinder": f"Cylinder(radius=0.7 * {scale:.2f}, height=1.6 * {scale:.2f}, color={color})",
+        "cone": f"Cone(base_radius=0.8 * {scale:.2f}, height=1.6 * {scale:.2f}, color={color})",
+        "torus": f"Torus(major_radius=0.8 * {scale:.2f}, minor_radius=0.25 * {scale:.2f}, color={color})",
+    }
+    if shape in constructors_3d:
+        return constructors_3d[shape], True
+    return constructors_2d.get(shape, constructors_2d["circle"]), False
+
+
+def _arrow_rotation(shape: str, direction: str | None) -> str | None:
+    """Rotation angle for an arrow shape facing `direction` (default is UP)."""
+    if shape != "arrow" or not direction:
+        return None
+    _arrow_dir = {"up": "UP", "down": "DOWN", "left": "LEFT", "right": "RIGHT"}.get(direction.lower(), "UP")
+    if _arrow_dir == "UP":
+        return None
+    return {"DOWN": "PI", "LEFT": "PI / 2", "RIGHT": "-PI / 2"}.get(_arrow_dir, "0")
+
+
 class SpecCompiler:
-    def __init__(self, spec: SceneSpec, target_duration: float | None = None):
+    def __init__(
+        self, spec: SceneSpec, target_duration: float | None = None, tags: bool = False
+    ):
         self.spec = spec
         self.target = target_duration
+        # v1_tags / v2: emit `_tag(...)` after each spec object and
+        # `self.spec_beat = i` at each beat start. Off for plain v1.
+        self.tags = tags
         self.lines: list[str] = []
         self.known: set[str] = set()
         self.duration = 0.0
@@ -159,6 +210,15 @@ class SpecCompiler:
     def emit(self, line: str, run_time: float = 0.0):
         self.lines.append("        " + line)
         self.duration += run_time
+
+    def _all_targets(self) -> list[str]:
+        """Ids an `all` target expands to, in a stable order."""
+        return sorted(self.known)
+
+    def _tag(self, var: str, spec_id: str, kind: str):
+        """Tag-contract line; a no-op in plain v1 mode."""
+        if self.tags:
+            self.emit(f"_tag({var}, {_literal(spec_id)}, {_literal(kind)})")
 
     def _bbox_half_extents(self, action: SpecAction) -> tuple[float, float]:
         """Estimate half-width and half-height of an action's bounding box."""
@@ -339,6 +399,7 @@ class SpecCompiler:
         self.emit(
             f"title = Text({text}, font_size=36, weight=BOLD)"
         )
+        self._tag("title", "title", "title")
         self.emit("_fit(title, 11.0, 0.72)")
         self.emit("title.to_edge(UP, buff=0.3)")
         self.emit("self.play(Write(title), run_time=2.0)", 2.0)
@@ -352,6 +413,7 @@ class SpecCompiler:
         self.emit(
             f"{_var(a.id)} = Text({text}, font_size={size}, color={_color(a.color)})"
         )
+        self._tag(_var(a.id), a.id, "text")
         x, y = self._fit_and_place(_var(a.id), a)
         self.boxes[a.id] = (x, y)
         self.regions[a.id] = (a.region or "center").lower()
@@ -368,6 +430,7 @@ class SpecCompiler:
         self.emit(
             f"{_var(a.id)} = MathTex({tex}, font_size={size}, color={_color(a.color)})"
         )
+        self._tag(_var(a.id), a.id, "equation")
         x, y = self._fit_and_place(_var(a.id), a)
         self.boxes[a.id] = (x, y)
         self.regions[a.id] = (a.region or "center").lower()
@@ -382,37 +445,15 @@ class SpecCompiler:
         shape = (a.shape or "circle").lower()
         color = _color(a.color, "BLUE")
         scale = a.scale or 1.0
-        # 2D shapes
-        constructors_2d = {
-            "circle": f"Circle(radius=0.9 * {scale:.2f}, color={color})",
-            "square": f"Square(side_length=1.6 * {scale:.2f}, color={color})",
-            "dot": f"Dot(radius=0.15 * {scale:.2f}, color={color})",
-            "triangle": f"Triangle(radius=0.9 * {scale:.2f}, color={color})",
-            "diamond": f"Polygon([0,1,0],[1,0,0],[0,-1,0],[-1,0,0], color={color}).scale({scale:.2f})",
-            "ring": f"Circle(radius=0.9 * {scale:.2f}, color={color}).set_stroke(width=6)",
-            "arrow": f"Arrow(ORIGIN, UP * 2.0 * {scale:.2f}, color={color}, buff=0, stroke_width=4, max_tip_length_to_length_ratio=0.35)",
-        }
-        # 3D shapes
-        constructors_3d = {
-            "sphere": f"Sphere(radius=0.9 * {scale:.2f}, color={color}, resolution=(24, 24))",
-            "cube": f"Cube(side_length=1.4 * {scale:.2f}, color={color})",
-            "cylinder": f"Cylinder(radius=0.7 * {scale:.2f}, height=1.6 * {scale:.2f}, color={color})",
-            "cone": f"Cone(base_radius=0.8 * {scale:.2f}, height=1.6 * {scale:.2f}, color={color})",
-            "torus": f"Torus(major_radius=0.8 * {scale:.2f}, minor_radius=0.25 * {scale:.2f}, color={color})",
-        }
-        if shape in constructors_3d:
+        constructor, is_3d = _shape_constructor(shape, color, scale)
+        if is_3d:
             self.use_3d = True
-            self.emit(f"{_var(a.id)} = {constructors_3d[shape]}")
-        elif shape in constructors_2d:
-            self.emit(f"{_var(a.id)} = {constructors_2d[shape]}")
-        else:
-            self.emit(f"{_var(a.id)} = {constructors_2d['circle']}")
+        self.emit(f"{_var(a.id)} = {constructor}")
+        self._tag(_var(a.id), a.id, "shape")
         # Rotate arrow to face the requested direction (default is UP)
-        if shape == "arrow" and a.direction:
-            _arrow_dir = {"up": "UP", "down": "DOWN", "left": "LEFT", "right": "RIGHT"}.get(a.direction.lower(), "UP")
-            if _arrow_dir != "UP":
-                _angle = {"DOWN": "PI", "LEFT": "PI / 2", "RIGHT": "-PI / 2"}.get(_arrow_dir, "0")
-                self.emit(f"{_var(a.id)}.rotate({_angle})")
+        angle = _arrow_rotation(shape, a.direction)
+        if angle:
+            self.emit(f"{_var(a.id)}.rotate({angle})")
         x, y = self._fit_and_place(_var(a.id), a)
         self.boxes[a.id] = (x, y)
         self.regions[a.id] = (a.region or "center").lower()
@@ -432,6 +473,7 @@ class SpecCompiler:
         else:
             color = _color(a.color, "WHITE")
             self.emit(f'{_var(a.id)} = SVGMobject("{asset_path}").set_color({color})')
+        self._tag(_var(a.id), a.id, "asset")
         scale = a.scale or 1.0
         if scale != 1.0:
             self.emit(f'{_var(a.id)}.scale({scale:.2f})')
@@ -455,6 +497,7 @@ class SpecCompiler:
             f"x_length={max_width:.2f}, y_length={max_height:.2f}, "
             f'axis_config={{"include_tip": True, "stroke_width": 2}})'
         )
+        self._tag(_var(a.id), a.id, "axes")
         # Axes dimensions are already bounded explicitly; fitting the axes
         # object again would also shrink its plotted coordinate system.
         pos_line, x, y = self._position(a)
@@ -489,6 +532,7 @@ class SpecCompiler:
         color = _color(a.color, "BLUE")
         axes_var = _var(a.target)
         self.emit(f"{_var(a.id)} = {axes_var}.plot(lambda x: {expr}, color={color})")
+        self._tag(_var(a.id), a.id, "curve")
         self.emit(f"{_var(a.id)}.set_stroke(width=4)")
         # A curve lives inside its axes (data coords); only record a hint box
         # for label routing. Keep it thin so it never scatters other objects.
@@ -509,6 +553,7 @@ class SpecCompiler:
             f'{_var(a.id)} = BarChart(values=[{vals}], bar_names={[f"{i+1}" for i in range(len(a.values))]}, '
             f"bar_colors=[{color}] * {len(a.values)}, bar_width=0.5)"
         )
+        self._tag(_var(a.id), a.id, "bars")
         x, y = self._fit_and_place(_var(a.id), a)
         self.boxes[a.id] = (x, y)
         self.regions[a.id] = (a.region or "center").lower()
@@ -535,6 +580,7 @@ class SpecCompiler:
         self.emit(
             f"{_var(a.id)} = Text({text}, font_size=26, color={_color(a.color)})"
         )
+        self._tag(_var(a.id), a.id, "label")
         self.emit(f"_fit({_var(a.id)}, 3.8, 0.65)")
         self.emit(f"{_var(a.id)}.next_to({_var(a.target)}, {direction}, buff=0.3)")
         self.emit(f"_fit({_var(a.id)}, 3.8, 0.65)")
@@ -555,6 +601,7 @@ class SpecCompiler:
         self.emit(
             f"{_var(a.id)} = link({_var(a.from_id)}, {_var(a.to)}, color={color})"
         )
+        self._tag(_var(a.id), a.id, "connector")
         ax, ay = self.boxes.get(a.from_id, (0.0, -0.4))
         bx, by = self.boxes.get(a.to, (0.0, -0.4))
         self.boxes[a.id] = ((ax + bx) / 2, (ay + by) / 2)
@@ -566,7 +613,7 @@ class SpecCompiler:
     def op_animate(self, a: SpecAction):
         anim = (a.anim or "indicate").lower()
         if a.target == "all":
-            targets = sorted(self.known)
+            targets = self._all_targets()
         else:
             targets = [t for t in [a.target] if t and t in self.known]
         if not targets:
@@ -633,7 +680,7 @@ class SpecCompiler:
     def op_pulse(self, a: SpecAction):
         """Attention pulse: quick scale up/down of a mobject (or 'all')."""
         if a.target == "all":
-            targets = sorted(self.known)
+            targets = self._all_targets()
         else:
             targets = [t for t in [a.target] if t and t in self.known]
         if not targets:
@@ -646,7 +693,7 @@ class SpecCompiler:
     def op_remove(self, a: SpecAction):
         if a.target == "all":
             if self.known:
-                exprs = ", ".join(_var(t) for t in sorted(self.known))
+                exprs = ", ".join(_var(t) for t in self._all_targets())
                 self.emit(f"self.play(FadeOut(VGroup({exprs})), run_time=0.8)", 0.8)
                 self.known.clear()
                 self.boxes.clear()
@@ -661,7 +708,7 @@ class SpecCompiler:
         """Explicit canvas clear — like remove all but with a brief pause
         and visual reset. Use this between distinct diagrams."""
         if self.known:
-            exprs = ", ".join(_var(t) for t in sorted(self.known))
+            exprs = ", ".join(_var(t) for t in self._all_targets())
             self.emit(f"self.play(FadeOut(VGroup({exprs})), run_time=1.0)", 1.0)
         self.emit("self.wait(0.3)", 0.3)
         self.known.clear()
@@ -675,8 +722,8 @@ class SpecCompiler:
 
     # ---------------------------------------------------------------- top level
 
-    def compile(self) -> str:
-        ops = {
+    def _op_table(self) -> dict:
+        return {
             "set_title": self.op_set_title, "add_text": self.op_add_text,
             "add_equation": self.op_add_equation, "add_shape": self.op_add_shape,
             "add_asset": self.op_add_asset, "add_axes": self.op_add_axes,
@@ -686,6 +733,13 @@ class SpecCompiler:
             "move": self.op_move, "rotate": self.op_rotate, "pulse": self.op_pulse,
             "remove": self.op_remove, "clear": self.op_clear, "wait": self.op_wait,
         }
+
+    def _prelude(self) -> str:
+        """Module-level helpers emitted between the imports and the scene."""
+        return LAYOUT_HELPERS_SOURCE + (TAG_HELPER_SOURCE if self.tags else "")
+
+    def compile(self) -> str:
+        ops = self._op_table()
         title_action = next(
             (
                 action
@@ -695,8 +749,13 @@ class SpecCompiler:
             ),
             SpecAction(op="set_title", text=self.spec.title),
         )
+        # The title is drawn first and belongs to beat 0.
+        if self.tags:
+            self.emit("self.spec_beat = 0")
         self.op_set_title(title_action)
-        for beat in self.spec.beats:
+        for bi, beat in enumerate(self.spec.beats):
+            if self.tags and bi > 0:
+                self.emit(f"self.spec_beat = {bi}")
             for action in beat.actions:
                 if action.op == "set_title":
                     continue
@@ -730,7 +789,7 @@ class SpecCompiler:
             "from manim import *\n"
             "from math import sin, cos, tan, exp, log, sqrt, pi\n"
             "e = exp(1)\n\n\n"
-            + LAYOUT_HELPERS_SOURCE
+            + self._prelude()
             + f"class VideoScene({scene_class}):\n"
             "    def construct(self):\n"
             f"{camera_init}"
@@ -738,8 +797,29 @@ class SpecCompiler:
         )
 
 
-def compile_spec(spec: SceneSpec, target_duration: float | None = None) -> str:
-    return SpecCompiler(spec, target_duration).compile()
+CompileMode = Literal["v1", "v1_tags", "v2"]
+
+
+def compile_spec(
+    spec: SceneSpec,
+    target_duration: float | None = None,
+    mode: CompileMode = "v1",
+) -> str:
+    """Compile a spec to Manim code.
+
+    - ``v1``: the baseline path (byte-identical to before v2 existed).
+    - ``v1_tags``: v1 plus tag-contract lines only; positions are unchanged.
+    - ``v2``: v2 vocabulary, exact placement and tags (``SpecCompilerV2``).
+    """
+    if mode == "v1":
+        return SpecCompiler(spec, target_duration).compile()
+    if mode == "v1_tags":
+        return SpecCompiler(spec, target_duration, tags=True).compile()
+    if mode == "v2":
+        from app.pipeline.spec_compiler_v2 import SpecCompilerV2
+
+        return SpecCompilerV2(spec, target_duration).compile()
+    raise ValueError(f"unknown compile mode {mode!r}; expected v1, v1_tags or v2")
 
 
 # ------------------------------------------------------------ layout inference

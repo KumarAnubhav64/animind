@@ -25,3 +25,8 @@ dependencies = [
 dev = [
     "pytest>=9.0.2",
 ]
+
+[tool.pytest.ini_options]
+markers = [
+    "render: invokes Manim (dry-run probe or a real render); slower than unit tests",
+]

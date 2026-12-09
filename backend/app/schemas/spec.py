@@ -13,6 +13,12 @@ _AREA_KEYWORDS = (
     "top", "bottom", "left", "right", "center",
 )
 
+_V1_OPS = (
+    "set_title", "add_text", "add_equation", "add_shape", "add_asset",
+    "add_axes", "add_bars", "add_curve", "label", "connect", "animate",
+    "transform", "move", "rotate", "pulse", "remove", "clear", "wait",
+)
+
 
 class LayoutRegion(BaseModel):
     """A named spatial region in the scene with explicit coordinates."""
@@ -75,17 +81,22 @@ class SceneSpec(BaseModel):
         description="4-8 beats; each beat is one narration thought with its visual actions"
     )
 
+    @classmethod
+    def _known_ops(cls) -> set[str]:
+        return set(_V1_OPS)
+
+    @staticmethod
+    def _extra_defined_ids(action: SpecAction) -> set[str]:
+        """Ids an action defines beyond `add_*` and `transform` (none in v1)."""
+        return set()
+
     def validate_ids(self) -> list[str]:
         """Check that every object has an id and every reference points to a
         known id.  Returns a list of human-readable issue strings (empty =
         valid)."""
         issues: list[str] = []
         defined: set[str] = set()
-        known_ops = {
-            "set_title", "add_text", "add_equation", "add_shape", "add_asset",
-            "add_axes", "add_bars", "add_curve", "label", "connect", "animate",
-            "transform", "move", "rotate", "pulse", "remove", "clear", "wait",
-        }
+        known_ops = self._known_ops()
         for bi, beat in enumerate(self.beats):
             for ai, action in enumerate(beat.actions):
                 op = action.op
@@ -159,6 +170,7 @@ class SceneSpec(BaseModel):
                 # track ids defined by transform (it changes an existing object)
                 if op == "transform" and action.id:
                     defined.add(action.id)
+                defined.update(self._extra_defined_ids(action))
         # Region references must resolve: either a layout-defined name, a bare
         # area key, or a custom name carrying an area keyword (the compiler
         # keyword-matches those). Anything else silently lands in center.
@@ -192,3 +204,128 @@ class SceneSpec(BaseModel):
         raw = self.model_dump()
         cleaned = _strip_nulls(raw)
         return json.dumps(cleaned, indent=indent)
+
+
+# ---------------------------------------------------------------- spec v2
+# Additive vocabulary for the Quality v2 pipeline (design 5.2 / 5.8). The v1
+# models above are untouched so the baseline `spec_coder` never sees these
+# fields; `compile_spec(spec, mode="v2")` is the only consumer.
+
+_V2_OPS = _V1_OPS + ("add_group",)
+V1_SHAPES = (
+    "circle", "square", "dot", "triangle", "diamond", "ring", "arrow",
+    "sphere", "cube", "cylinder", "cone", "torus",
+)
+V2_POINT_SHAPES = {"line": 2, "polyline": 2, "polygon": 3}  # shape -> min points
+V2_SHAPES = V1_SHAPES + ("rect",) + tuple(V2_POINT_SHAPES)
+CONNECTOR_ANCHORS = ("top", "bottom", "left", "right", "center")
+CONNECTOR_STYLES = ("arrow", "line", "double")
+LABEL_RELATIONS = ("inside", "above", "below", "left", "right")
+
+
+class SpecActionV2(SpecAction):
+    width: float | None = None  # frame units (rect; optional size for other shapes/text/axes/bars)
+    height: float | None = None
+    fill: str | None = None  # palette color
+    fill_opacity: float | None = None  # 0-1; default 0.85 when fill is set
+    points: list[list[float]] | None = None  # [[x, y], ...] relative to the shape's `at`
+    children: list[str] | None = None  # add_group members (defined earlier)
+    container: bool | None = None  # add_group: draw a rounded box around the children
+    from_anchor: str | None = None  # connect: top|bottom|left|right|center
+    to_anchor: str | None = None
+    style: str | None = None  # connect: arrow|line|double
+    relation: str | None = None  # label: inside|above|below|left|right
+
+
+class SpecBeatV2(SpecBeat):
+    actions: list[SpecActionV2]
+
+
+class SceneSpecV2(SceneSpec):
+    beats: list[SpecBeatV2] = Field(
+        description="4-8 beats; each beat is one narration thought with its visual actions"
+    )
+
+    @classmethod
+    def _known_ops(cls) -> set[str]:
+        return set(_V2_OPS)
+
+    @staticmethod
+    def _extra_defined_ids(action: SpecAction) -> set[str]:
+        # Labels and connectors are tagged objects in v2, so later actions
+        # (animate, remove, add_group) may reference them.
+        if action.op in ("label", "connect") and action.id:
+            return {action.id}
+        return set()
+
+    def validate_ids(self) -> list[str]:
+        issues = super().validate_ids()
+        defined: set[str] = set()
+        for bi, beat in enumerate(self.beats):
+            for ai, a in enumerate(beat.actions):
+                where = f"beat {bi + 1} action {ai + 1}"
+                if a.op == "add_shape":
+                    issues.extend(self._shape_issues(where, a))
+                if a.op == "add_group":
+                    if not a.children:
+                        issues.append(
+                            f"{where}: add_group needs 'children' — a list of ids of "
+                            "objects defined earlier"
+                        )
+                    for child in a.children or []:
+                        if child == a.id or child not in defined:
+                            issues.append(
+                                f"{where}: add_group child '{child}' is not an object "
+                                "defined earlier in the scene"
+                            )
+                if a.op == "connect":
+                    for name in ("from_anchor", "to_anchor"):
+                        value = getattr(a, name)
+                        if value is not None and value.strip().lower() not in CONNECTOR_ANCHORS:
+                            issues.append(
+                                f"{where}: connect {name} = '{value}' — must be one of "
+                                f"{', '.join(CONNECTOR_ANCHORS)}"
+                            )
+                    if a.style is not None and a.style.strip().lower() not in CONNECTOR_STYLES:
+                        issues.append(
+                            f"{where}: connect style = '{a.style}' — must be one of "
+                            f"{', '.join(CONNECTOR_STYLES)}"
+                        )
+                if a.op == "label" and a.relation is not None:
+                    if a.relation.strip().lower() not in LABEL_RELATIONS:
+                        issues.append(
+                            f"{where}: label relation = '{a.relation}' — must be one of "
+                            f"{', '.join(LABEL_RELATIONS)}"
+                        )
+                if a.fill_opacity is not None and not 0.0 <= a.fill_opacity <= 1.0:
+                    issues.append(
+                        f"{where}: fill_opacity = {a.fill_opacity:g} — must be between 0 and 1"
+                    )
+                if a.op.startswith("add_") and a.id:
+                    defined.add(a.id)
+                if a.op == "transform" and a.id:
+                    defined.add(a.id)
+                defined.update(self._extra_defined_ids(a))
+        return issues
+
+    @staticmethod
+    def _shape_issues(where: str, a: SpecActionV2) -> list[str]:
+        shape = (a.shape or "circle").strip().lower()
+        if shape not in V2_SHAPES:
+            return [f"{where}: shape '{a.shape}' is unknown — must be one of {', '.join(V2_SHAPES)}"]
+        issues: list[str] = []
+        if shape == "rect" and not (a.width and a.width > 0 and a.height and a.height > 0):
+            issues.append(
+                f"{where}: rect needs 'width' and 'height' (positive, in frame units)"
+            )
+        need = V2_POINT_SHAPES.get(shape)
+        if need:
+            points = a.points or []
+            if len(points) < need:
+                issues.append(
+                    f"{where}: {shape} needs at least {need} points in 'points' "
+                    "(each [x, y], relative to the shape's 'at')"
+                )
+            if any(len(p) != 2 for p in points):
+                issues.append(f"{where}: every point of {shape} must be [x, y]")
+        return issues
