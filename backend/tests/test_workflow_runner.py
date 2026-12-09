@@ -281,8 +281,7 @@ def test_events_keep_legacy_node_names_and_add_graph_node_id(db, monkeypatch):
     assert by_node[7] == ("render", 2, "ok", "Renderer")
     assert by_node[10] == ("accept_scene", 1, None, "Producer")
     assert wf_events[3]["message"] == production_service._workflow_message("render", {})
-    # qa_issues / qa_warning are not SceneState channels, so LangGraph drops them from
-    # streamed updates (as it did with the old hard-coded graph); the error survives.
+    assert wf_events[5]["details"]["qa_issues"] == ["overlap"]
     assert wf_events[5]["details"]["error"].startswith("visual QA rejected")
 
     from app.db.repositories import scene_repo
@@ -290,6 +289,32 @@ def test_events_keep_legacy_node_names_and_add_graph_node_id(db, monkeypatch):
     stored = scene_repo.get(s.id)
     assert stored.status == "ready"
     assert stored.treatment_md == "treatment"
+
+
+def test_qa_warning_survives_to_result_event_and_db(db, monkeypatch):
+    from app.db.repositories import scene_repo
+    from app.pipeline.events import history
+    from app.services import production_service
+
+    warning = "visual QA unavailable: test"
+    SceneStubs(monkeypatch)
+
+    async def critique_skipped(state):
+        return {"critiqued": True, "error": None, "qa_warning": warning}
+
+    monkeypatch.setattr(scene_graph, "critique_node", critique_skipped)
+    p = _project()
+    s = _scene(p.id)
+
+    result = _run(_run_scene(s))
+    assert result["qa_warning"] == warning
+
+    s2 = _scene(p.id, idx=1)
+    assert _run(production_service.produce_scene(s2)) is True
+    critiques = [e for e in history(p.id)
+                 if e["type"] == "workflow" and e["node"] == "critique" and e["scene_id"] == s2.id]
+    assert critiques and critiques[0]["message"].startswith("Visual QA was skipped")
+    assert scene_repo.get(s2.id).qa_warning == warning
 
 
 # --- persistence ------------------------------------------------------------------------

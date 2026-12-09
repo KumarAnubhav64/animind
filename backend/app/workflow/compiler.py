@@ -38,6 +38,9 @@ class StudioRunState(StudioState, total=False):
 class SceneRunState(SceneState, total=False):
     visits: dict[str, int]
     branches: dict[str, str]
+    # produced by critique_node; must be channels or LangGraph drops them
+    qa_warning: str | None
+    qa_issues: list[str]
 
 
 class RunContext(BaseModel):
