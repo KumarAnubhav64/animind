@@ -18,6 +18,7 @@ from app.agents.tts import synthesize_speech
 from app.agents.reference_db import lookup_reference
 from app.agents.example_memory import lookup_example
 from app.config import get_settings
+from app.workflow.overrides import prompt_override
 from app.pipeline.renderer import normalize_manim_code, render_manim, validate_visual_code
 from app.pipeline.telemetry import record as _record_call
 from app.pipeline.video import merge_audio_video
@@ -355,7 +356,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
             parsed = await structured_call(
                 spec_llm(),
                 [
-                    ("system", SPEC_CODER_SYSTEM_PROMPT),
+                    ("system", prompt_override("spec_coder", SPEC_CODER_SYSTEM_PROMPT)),
                     ("human", human_msg),
                 ],
                 SceneSpec,
@@ -541,7 +542,7 @@ async def generate_code(state: SceneState, feedback: str = "") -> dict[str, Any]
         coder_llm(),
         _fit_to_budget(
             [
-                ("system", CODER_SYSTEM_PROMPT),
+                ("system", prompt_override("coder", CODER_SYSTEM_PROMPT)),
                 ("human", human_msg),
             ],
             _CODER_MAX_TOKENS,
@@ -575,7 +576,7 @@ async def fix_code(state: SceneState) -> dict[str, Any]:
         fixer_llm(state["attempts"]),
         _fit_to_budget(
             [
-                ("system", FIXER_SYSTEM_PROMPT),
+                ("system", prompt_override("fixer", FIXER_SYSTEM_PROMPT)),
                 ("human", fixer_human),
             ],
             _FIXER_MAX_TOKENS,

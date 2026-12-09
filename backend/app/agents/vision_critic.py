@@ -14,6 +14,8 @@ import base64
 import logging
 import tempfile
 import time
+from contextvars import ContextVar
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,9 @@ from app.agents.llm import get_settings
 from app.pipeline.frames import extract_frames
 
 logger = logging.getLogger("animind.vision")
+
+# Set by the workflow vision_qa node so critique_node need not change signature.
+current_frames_dir: ContextVar[Path | None] = ContextVar("vision_frames_dir", default=None)
 
 # Availability flags with a retry window: a quota error (which can recover
 # hourly/daily) re-enables the model after a delay; a missing model disables
@@ -181,10 +186,13 @@ async def critique_scene(
     narration: str,
     visual_description: str = "",
     project_topic: str = "",
+    frames_dir: Path | None = None,
 ) -> VisualVerdict:
     """Returns verdict; never raises — errors count as passed (fail-open) but
     always record why, so a dead vision model is visible rather than silent."""
     global _router_available, _router_retry_after, _groq_available, _groq_retry_after
+    if frames_dir is None:
+        frames_dir = current_frames_dir.get()
     router_ok = _usable(_router_available, _router_retry_after)
     groq_ok = _usable(_groq_available, _groq_retry_after)
     if not router_ok and not groq_ok:
@@ -208,11 +216,19 @@ async def critique_scene(
         )
     try:
         frame_count = settings.vision_max_frames if router_ok else settings.vision_max_frames_fallback
-        with tempfile.TemporaryDirectory(prefix="frames_") as frames_dir:
+        if frames_dir is not None:
+            frames_dir = Path(frames_dir)
+            frames_dir.mkdir(parents=True, exist_ok=True)
             frames = await extract_frames(
-                video_path, count=frame_count, width=settings.vision_frame_width, out_dir=frames_dir
+                video_path, count=frame_count, width=settings.vision_frame_width, out_dir=str(frames_dir)
             )
             frame_urls = [_image_data_url(p) for p in frames]
+        else:
+            with tempfile.TemporaryDirectory(prefix="frames_") as tmp_dir:
+                frames = await extract_frames(
+                    video_path, count=frame_count, width=settings.vision_frame_width, out_dir=tmp_dir
+                )
+                frame_urls = [_image_data_url(p) for p in frames]
     except Exception as e:  # noqa: BLE001
         logger.warning("frame extraction failed, skipping critique: %s", e)
         return VisualVerdict(passed=True, issues=[], skipped_reason=f"frame extraction failed: {e}")
