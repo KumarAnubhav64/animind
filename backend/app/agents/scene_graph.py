@@ -1,9 +1,8 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
-from langgraph.graph import END, StateGraph
 from moviepy import AudioFileClip
 
 from app.agents.llm import (
@@ -742,118 +741,6 @@ async def fallback_codegen(state: SceneState) -> dict[str, Any]:
     logger.warning("scene %s: spec path failed, falling back to raw codegen", state["scene_id"])
     result = await generate_code(state)
     return {**result, "fell_back": True, "spec_json": None}
-
-
-def build_scene_graph():
-    g = StateGraph(SceneState)
-    g.add_node("tts", synth_tts)
-    g.add_node("specgen", generate_spec)
-    g.add_node("mathcheck", mathcheck)
-    g.add_node("codegen", generate_code)
-    g.add_node("fallback_codegen", fallback_codegen)
-    g.add_node("fix", fix_code)
-    g.add_node("render", render_node)
-    g.add_node("critique", critique_node)
-    g.add_node("merge", merge_node)
-    g.add_node("accept", accept_node)
-    g.add_node("fail", fail_node)
-
-    def entry(state: SceneState):
-        settings = get_settings()
-        if settings.tts_enabled:
-            return "tts"
-        return "specgen" if settings.codegen_mode == "spec" else "codegen"
-
-    def after_tts(state: SceneState):
-        return "specgen" if get_settings().codegen_mode == "spec" else "codegen"
-
-    g.set_conditional_entry_point(
-        entry,
-        {"tts": "tts", "specgen": "specgen", "codegen": "codegen"},
-    )
-    g.add_conditional_edges(
-        "tts", after_tts, {"specgen": "specgen", "codegen": "codegen"}
-    )
-    g.add_edge("specgen", "mathcheck")
-    g.add_edge("mathcheck", "render")
-    g.add_edge("codegen", "render")
-    g.add_edge("fix", "render")
-    g.add_edge("fallback_codegen", "render")
-    g.add_conditional_edges(
-        "render",
-        after_render,
-        {"merge": "merge", "fix": "fix", "fail": "fail", "fallback_codegen": "fallback_codegen"},
-    )
-    g.add_conditional_edges(
-        "merge", after_merge, {"critique": "critique", "fail": "fail"}
-    )
-    g.add_conditional_edges(
-        "critique",
-        after_critique,
-        {"accept": "accept", "fix": "fix", "fail": "fail"},
-    )
-    g.add_edge("accept", END)
-    g.add_edge("fail", END)
-    return g.compile()
-
-
-SCENE_GRAPH = build_scene_graph()
-
-
-async def run_scene(
-    project_id: str,
-    scene_id: str,
-    scene_idx: int,
-    title: str,
-    narration: str,
-    visual_description: str,
-    context: str = "",
-    project_topic: str = "",
-    recent_specs: str = "",
-    on_update: Callable[[dict], Awaitable[None]] | None = None,
-) -> tuple[SceneResult, list[dict]]:
-    """Run the scene pipeline. Returns (result, step_events)."""
-    events: list[dict] = []
-    initial: SceneState = {
-        "project_id": project_id,
-        "scene_id": scene_id,
-        "scene_idx": scene_idx,
-        "title": title,
-        "narration": narration,
-        "visual_description": visual_description,
-        "context": context,
-        "recent_specs": recent_specs,
-        "project_topic": project_topic,
-        "audio_path": None,
-        "audio_duration": None,
-        "muted": False,
-        "code": None,
-        "error": None,
-        "attempts": 0,
-        "status": "pending",
-        "video_path": None,
-        "duration_s": None,
-        "fell_back": False,
-        "critiqued": False,
-        "qa_attempts": 0,
-        "qa_exhausted": False,
-        "spec_json": None,
-        "treatment_md": None,
-    }
-
-    final_state: SceneState = {**initial}
-    async for chunk in SCENE_GRAPH.astream(initial, stream_mode="updates"):
-        for node_name, update in chunk.items():
-            # LangGraph emits {node_name: None} when a node returns an empty
-            # update; skip it rather than crashing.
-            if not update:
-                continue
-            events.append({"node": node_name, **update})
-            final_state.update(update)
-            if on_update:
-                await on_update({"node": node_name, "update": update})
-
-    return _as_result(final_state, events), events
 
 
 def _as_result(state: dict, events: list[dict]) -> SceneResult:

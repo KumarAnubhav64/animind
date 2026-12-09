@@ -8,8 +8,6 @@ import json
 import logging
 from typing import Any, TypedDict
 
-from langgraph.graph import END, StateGraph
-
 from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
 from app.config import get_settings
@@ -132,52 +130,3 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     if state.get("project_id"):
         await publish(state["project_id"], {"type": "workflow", "agent": "Producer", "node": "review", "message": "Storyboard approved for production." if report.approved else f"Storyboard needs revision: {len(report.issues)} issue(s).", "details": {"approved": report.approved, "issues": report.issues}})
     return {"approved": report.approved, "issues": report.issues}
-
-
-def after_review(state: StudioState) -> str:
-    settings = get_settings()
-    if state["approved"] or state["revisions"] >= settings.max_storyboard_revisions:
-        return END
-    return "revise"
-
-
-def revise_node(state: StudioState) -> dict[str, Any]:
-    return {"revisions": state["revisions"] + 1}
-
-
-def build_studio_graph():
-    g = StateGraph(StudioState)
-    g.add_node("research", research_node)
-    g.add_node("write", write_node)
-    g.add_node("direct", direct_node)
-    g.add_node("review", review_node)
-    g.add_node("revise", revise_node)
-
-    g.set_entry_point("research")
-    g.add_edge("research", "write")
-    g.add_edge("write", "direct")
-    g.add_edge("direct", "review")
-    g.add_conditional_edges("review", after_review, {"revise": "revise", END: END})
-    g.add_edge("revise", "direct")
-    return g.compile()
-
-
-STUDIO_GRAPH = build_studio_graph()
-
-
-async def run_studio(topic: str, audience_level: str, subject: str | None, project_id: str | None = None) -> Storyboard:
-    final = await STUDIO_GRAPH.ainvoke(
-        {
-            "topic": topic,
-            "project_id": project_id,
-            "audience_level": audience_level,
-            "subject": subject,
-            "research_brief": None,
-            "outline": None,
-            "storyboard": None,
-            "issues": [],
-            "revisions": 0,
-            "approved": False,
-        }
-    )
-    return Storyboard(**final["storyboard"])

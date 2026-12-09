@@ -74,7 +74,10 @@ def list_projects(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, g
 async def create_project(req: ProjectCreate):
     if not get_settings().groq_api_key:
         raise HTTPException(503, "ANIMIND_GROQ_API_KEY is not configured")
-    project = persist_project(req.topic, req.audience_level, req.subject)
+    try:
+        project = persist_project(req.topic, req.audience_level, req.subject, workflow_id=req.workflow_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
     start_storyboard(project.id)
     return _project_out(project.id)
 

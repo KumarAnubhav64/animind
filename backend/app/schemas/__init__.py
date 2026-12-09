@@ -34,6 +34,7 @@ class ProjectCreate(BaseModel):
     topic: str = Field(min_length=3, max_length=500)
     audience_level: Literal["beginner", "intermediate", "advanced"] = "beginner"
     subject: str | None = None
+    workflow_id: str | None = None
 
 
 class MessageCreate(BaseModel):

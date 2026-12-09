@@ -7,13 +7,17 @@ import os
 import uuid
 from pathlib import Path
 
-from app.agents.scene_graph import run_scene
 from app.config import get_settings
 from app.db.models import Scene
 from app.db.repositories import message_repo, project_repo, scene_repo
 from app.pipeline.events import publish
 from app.pipeline.video import stitch_scenes
+from app.services.storyboard_service import for_each_scene_params
 from app.storage import project_dir, resolve_stored, to_stored
+from app.workflow.registry import get_node_type, load_builtin_nodes
+from app.workflow.runner import run_scene_workflow
+from app.workflow.store import load_default_workflow, snapshot_for
+from app.workflow.types import Workflow
 
 logger = logging.getLogger("animind.production")
 
@@ -271,12 +275,23 @@ def _reset_scenes(scenes: list[Scene], from_idx: int = 0):
             _reset_scene(scene)
 
 
+def _workflow_for_project(project_id: str) -> Workflow:
+    """The workflow snapshot a project runs with (built-in default for legacy projects)."""
+    project = project_repo.get(project_id)
+    if project is None:
+        return load_default_workflow()
+    return snapshot_for(project)
+
+
 async def _produce_sequential(
-    scenes: list[Scene], start_idx: int = 0
+    scenes: list[Scene], start_idx: int = 0, workflow: Workflow | None = None
 ) -> dict[int, bool]:
     """Produce a suffix in order, carrying only delivered prior scenes forward."""
     from app.agents.summarizer import summarize
 
+    if workflow is None and scenes:
+        workflow = _workflow_for_project(scenes[0].project_id)
+    stop_on_failure = bool(workflow is None or for_each_scene_params(workflow)["stop_on_failure"])
     results: dict[int, bool] = {}
     context_parts: list[str] = []
     spec_window = get_settings().continuity_recent_specs
@@ -293,12 +308,12 @@ async def _produce_sequential(
         context = await summarize(context_raw, max_chars=1500) if len(context_raw) > 1500 else context_raw
         # Raw specs of the last delivered scenes: the generator continues from these.
         recent_specs = _recent_specs_context(scene.project_id, scene.idx, window=spec_window)
-        ok = await produce_scene(scene, context=context, recent_specs=recent_specs)
+        ok = await produce_scene(scene, context=context, recent_specs=recent_specs, workflow=workflow)
         results[scene.idx] = ok
         fresh = scene_repo.get(scene.id)
         if ok and fresh and fresh.status == "ready":
             context_parts.append(_continuity_context(fresh))
-        elif not ok:
+        elif not ok and stop_on_failure:
             # Later scenes cannot form a valid final video without this scene;
             # stop here to avoid spending more free-tier calls on a broken run.
             for remaining in scenes:
@@ -309,9 +324,9 @@ async def _produce_sequential(
 
 
 async def produce_scene(
-    scene: Scene, context: str = "", recent_specs: str = ""
+    scene: Scene, context: str = "", recent_specs: str = "", workflow: Workflow | None = None
 ) -> bool:
-    """Run the LangGraph scene pipeline for one scene and persist results."""
+    """Run the workflow's scene graph for one scene and persist results."""
     _reset_scene(scene)
     scene_repo.update(
         scene.id,
@@ -323,23 +338,14 @@ async def produce_scene(
         "tts" if get_settings().tts_enabled else "coding",
     )
 
-    agent_by_node = {
-        "tts": "Voice Artist",
-        "specgen": "SpecCoder",
-        "mathcheck": "Math Expert",
-        "codegen": "SceneCoder",
-        "fallback_codegen": "Fallback Coder",
-        "fix": "Fixer",
-        "render": "Renderer",
-        "merge": "Editor",
-        "critique": "Vision Critic",
-        "accept": "Producer",
-        "fail": "Producer",
-    }
+    wf: Workflow | None = workflow
 
     async def on_update(event: dict):
-        node = event["node"]
+        graph_node_id = event["graph_node_id"]
         update = event.get("update") or {}
+        node_type = _node_type_of(wf, graph_node_id)
+        node = (node_type.legacy_name if node_type else None) or graph_node_id
+        agent = (node_type.agent_label if node_type else None) or node
         details = {}
         for key in ("error", "attempts", "duration_s", "qa_attempts", "qa_warning", "qa_issues", "math_fixed", "math_issues"):
             if key in update and update[key] is not None:
@@ -350,8 +356,11 @@ async def produce_scene(
                 "type": "workflow",
                 "scene_id": scene.id,
                 "scene_idx": scene.idx,
-                "agent": agent_by_node.get(node, node),
+                "agent": agent,
                 "node": node,
+                "graph_node_id": graph_node_id,
+                "visit": (update.get("visits") or {}).get(graph_node_id),
+                "branch": (update.get("branches") or {}).get(graph_node_id),
                 "message": _workflow_message(node, update),
                 "details": details,
             },
@@ -360,13 +369,11 @@ async def produce_scene(
     try:
         project = project_repo.get(scene.project_id)
         project_topic = project.topic if project else ""
-        result, _events = await run_scene(
-            scene.project_id,
-            scene.id,
-            scene.idx,
-            scene.title,
-            scene.narration,
-            scene.visual_description or "",
+        if wf is None:
+            wf = snapshot_for(project) if project is not None else load_default_workflow()
+        result = await run_scene_workflow(
+            wf,
+            scene,
             context=context,
             project_topic=project_topic,
             recent_specs=recent_specs,
@@ -412,6 +419,17 @@ async def produce_scene(
         except OSError:
             logger.warning("could not prune intermediates for scene %s", scene.id, exc_info=True)
     return result["status"] == "ready"
+
+
+def _node_type_of(wf: Workflow | None, graph_node_id: str):
+    """Node type class for a graph node id in ``wf`` (None when unknown)."""
+    if wf is None:
+        return None
+    try:
+        load_builtin_nodes()
+        return get_node_type(wf.node(graph_node_id).type)
+    except KeyError:
+        return None
 
 
 def _workflow_message(node: str, update: dict) -> str:
@@ -505,10 +523,11 @@ async def produce_project(project_id: str):
                 raise RuntimeError(f"Scene production failed: {', '.join(failed)}")
         else:
             sem = asyncio.Semaphore(settings.max_parallel_scenes)
+            workflow = _workflow_for_project(project_id)
 
             async def worker(scene: Scene) -> bool:
                 async with sem:
-                    return await produce_scene(scene)
+                    return await produce_scene(scene, workflow=workflow)
 
             results = await asyncio.gather(*(worker(s) for s in scenes))
             if not all(results):
@@ -543,7 +562,8 @@ async def regenerate_scene(project_id: str, scene_id: str):
         await publish(project_id, {"type": "project", "status": "producing"})
         scenes = sorted(scene_repo.list_for_project(project_id), key=lambda s: s.idx)
         _reset_scenes(scenes, scene.idx)
-        results = await _produce_sequential(scenes, start_idx=scene.idx)
+        workflow = _workflow_for_project(project_id)
+        results = await _produce_sequential(scenes, start_idx=scene.idx, workflow=workflow)
         suffix = [item for item in scenes if item.idx >= scene.idx]
         if suffix and all(results.get(item.idx, False) for item in suffix):
             await restitch(project_id)

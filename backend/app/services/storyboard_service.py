@@ -2,14 +2,17 @@
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 
-from app.agents.studio_graph import run_studio
-from app.config import get_settings
 from app.db.models import Project
-from app.db.repositories import message_repo, project_repo, scene_repo
+from app.db.repositories import message_repo, project_repo, scene_repo, workflow_repo
 from app.pipeline.events import publish
+from app.workflow.registry import get_node_type, load_builtin_nodes
+from app.workflow.runner import run_studio_workflow
+from app.workflow.store import snapshot_for, sync_builtin_default
+from app.workflow.types import Workflow
 
 logger = logging.getLogger("animind.storyboard")
 
@@ -19,13 +22,38 @@ def _sanitize_text(text: str) -> str:
     return "".join(c for c in text if ord(c) >= 32 or c in "\n\t")
 
 
-def create_project(topic: str, audience_level: str, subject: str | None) -> Project:
-    """Persist a project immediately so the UI can subscribe before agents run."""
+def for_each_scene_params(wf: Workflow) -> dict:
+    """Resolved params of the workflow's ``for_each_scene`` node (defaults if absent)."""
+    load_builtin_nodes()
+    cls = get_node_type("for_each_scene")
+    nodes = [n for n in wf.nodes if n.type == "for_each_scene"]
+    return cls.resolve_params(nodes[0].params if nodes else {})
+
+
+def create_project(
+    topic: str, audience_level: str, subject: str | None, workflow_id: str | None = None
+) -> Project:
+    """Persist a project immediately so the UI can subscribe before agents run.
+
+    The project keeps a snapshot of the workflow it will run with. Raises
+    ValueError for an unknown ``workflow_id``."""
+    if workflow_id:
+        row = workflow_repo.get(workflow_id)
+        if row is None:
+            raise ValueError(f"Unknown workflow: {workflow_id}")
+    else:
+        try:
+            row = workflow_repo.get_default()
+        except LookupError:
+            sync_builtin_default()
+            row = workflow_repo.get_default()
     return project_repo.create(
         topic=topic,
         audience_level=audience_level,
         subject=subject,
         status="drafting",
+        workflow_id=row.id,
+        workflow_snapshot=row.graph_json,
     )
 
 
@@ -67,7 +95,6 @@ async def generate_storyboard(project_id: str):
     project = project_repo.get(project_id)
     if project is None:
         return
-    settings = get_settings()
     # Save user message (the topic)
     message_repo.create(
         project_id=project_id, role="user", content=project.topic,
@@ -77,14 +104,19 @@ async def generate_storyboard(project_id: str):
         {"type": "workflow", "agent": "Studio", "node": "start", "message": "Starting Writer → Director → Producer storyboard review.", "details": {}},
     )
     try:
-        storyboard = await run_studio(
+        workflow = snapshot_for(project)
+        max_scenes = for_each_scene_params(workflow)["max_scenes"]
+        storyboard, outline = await run_studio_workflow(
+            workflow,
+            project.id,
             project.topic,
             project.audience_level,
             project.subject,
-            project_id=project.id,
         )
-        n_scenes = len(storyboard.scenes[: settings.max_scenes])
-        for i, scene_plan in enumerate(storyboard.scenes[: settings.max_scenes]):
+        if outline is not None:
+            project_repo.update(project.id, outline_json=json.dumps(outline, ensure_ascii=False))
+        n_scenes = len(storyboard.scenes[:max_scenes])
+        for i, scene_plan in enumerate(storyboard.scenes[:max_scenes]):
             scene_repo.create(
                 project_id=project.id,
                 idx=i,
