@@ -185,7 +185,7 @@ def test_spec_coder_v2_sets_spec_path(monkeypatch):
     out = asyncio.run(cls().run({}, cls.resolve_params({}), _ctx()))
     assert out == {
         "code": "c", "spec_json": "{}", "attempts": 1, "status": "rendering",
-        "spec_path": True, "best_spec_json": None,
+        "spec_path": True, "spec_mode": "v2", "best_spec_json": None,
     }
     assert seen == {"schema": SceneSpecV2, "mode": "v2"}
 

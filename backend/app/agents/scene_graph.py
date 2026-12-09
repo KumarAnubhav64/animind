@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from moviepy import AudioFileClip
 
@@ -237,6 +237,7 @@ class SceneState(TypedDict):
     context: str
     recent_specs: str  # raw spec_json of the last delivered scenes, for cross-scene continuity
     spec_json: str | None
+    spec_mode: NotRequired[Literal["v2"]]
     treatment_md: str | None
 
 
@@ -467,14 +468,16 @@ async def mathcheck(state: SceneState) -> dict[str, Any]:
         math_review,
         validate_math,
     )
-    from app.schemas.spec import SceneSpec
+    from app.schemas.spec import SceneSpec, SceneSpecV2
 
     spec_json = state.get("spec_json")
     if not spec_json:
         return {"math_checked": True, "math_fixed": False}
 
+    v2 = state.get("spec_mode") == "v2"
+    schema = SceneSpecV2 if v2 else SceneSpec
     try:
-        spec = SceneSpec.model_validate_json(spec_json)
+        spec = schema.model_validate_json(spec_json)
     except Exception as e:  # noqa: BLE001
         logger.warning(
             "scene %s: spec unparseable (%s) — skipping math gate",
@@ -509,7 +512,7 @@ async def mathcheck(state: SceneState) -> dict[str, Any]:
     try:
         from app.pipeline.spec_compiler import compile_spec
 
-        code = compile_spec(spec, state.get("audio_duration"))
+        code = compile_spec(spec, state.get("audio_duration"), mode="v2" if v2 else "v1")
     except Exception as e:  # noqa: BLE001
         logger.warning(
             "scene %s: recompile after math fix failed (%s) — keeping original code",

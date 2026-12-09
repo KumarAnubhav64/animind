@@ -200,9 +200,13 @@ class WorkflowRepository:
             s.commit()
             return row
 
-    def get_builtin(self) -> WorkflowRow | None:
+    def get_builtin(self, name: str = "Default") -> WorkflowRow | None:
         with make_session() as s:
-            return s.scalars(select(WorkflowRow).where(WorkflowRow.builtin.is_(True)).limit(1)).first()
+            return s.scalars(
+                select(WorkflowRow)
+                .where(WorkflowRow.builtin.is_(True), WorkflowRow.name == name)
+                .limit(1)
+            ).first()
 
 
 def _dumps(value: dict) -> str:

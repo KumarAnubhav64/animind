@@ -25,7 +25,12 @@ class RenderNode(NodeType):
     params = (ParamSpec(name="max_attempts", type="int", default=5, label="Max attempts", min=1, max=10),)
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
-        return await scene_graph.render_node(state)
+        update = await scene_graph.render_node(state)
+        if state.get("spec_mode") == "v2":
+            # The layout check has already recorded these in its node run.
+            # A render or vision failure should repair the fresh evidence.
+            update["layout_defects"] = []
+        return update
 
     def choose_branch(self, merged: dict, params: dict, ctx: NodeContext) -> str:
         if merged.get("error") is None:

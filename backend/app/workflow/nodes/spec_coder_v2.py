@@ -21,4 +21,4 @@ class SpecCoderV2Node(SpecCoderNode):
         update = await scene_graph.generate_spec_with(
             state, SceneSpecV2, SPEC_CODER_V2_SYSTEM_PROMPT, "v2",
         )
-        return {**update, "spec_path": True, "best_spec_json": None}
+        return {**update, "spec_path": True, "spec_mode": "v2", "best_spec_json": None}

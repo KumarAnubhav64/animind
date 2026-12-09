@@ -20,7 +20,7 @@ from app.services.storyboard_service import create_project as persist_project
 from app.services.media_cleanup import delete_project_media
 from app.services.storyboard_service import cancel_storyboard, start_storyboard
 from app.storage import resolve_stored
-from app.workflow.store import effective_node_param, load_default_workflow, sync_builtin_default
+from app.workflow.store import effective_node_param, load_default_workflow, sync_builtin_workflows
 from app.workflow.types import Workflow
 
 logging.basicConfig(level=logging.INFO)
@@ -47,7 +47,7 @@ def startup():
     init_db()
     Path(get_settings().media_dir).mkdir(parents=True, exist_ok=True)
     production_service.reconcile_ready_projects()
-    sync_builtin_default()
+    sync_builtin_workflows()
     node_run_repo.close_running("interrupted")
 
 

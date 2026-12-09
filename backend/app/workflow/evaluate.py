@@ -22,7 +22,7 @@ from app.storage import project_dir, resolve_stored
 from app.db.repositories import node_run_repo, project_repo, scene_repo, workflow_repo
 from app.db.session import init_db
 from app.services import production_service, storyboard_service
-from app.workflow.store import sync_builtin_default
+from app.workflow.store import sync_builtin_workflows
 from app.workflow.types import Workflow
 from app.workflow.validator import validate_workflow
 
@@ -67,7 +67,7 @@ def resolve_workflow(spec: str) -> tuple[Workflow, str]:
         wid = _upsert_named(f"eval:{path.stem}", wf)
         return wf, wid
     else:
-        row = workflow_repo.get(spec)
+        row = workflow_repo.get(spec) or workflow_repo.get_builtin(spec)
         if row is None:
             raise SystemExit(f"Unknown workflow id: {spec}")
     return Workflow.model_validate_json(row.graph_json), row.id
@@ -225,7 +225,7 @@ async def evaluate(
     if not math.isfinite(scene_timeout) or scene_timeout <= 0:
         raise ValueError("Scene timeout must be positive and finite")
     init_db()
-    sync_builtin_default()
+    sync_builtin_workflows()
     if workflow_id is None:
         workflow_id = _upsert_named(f"eval:{wf.name}", wf)
     out = Path(out)
@@ -255,7 +255,7 @@ async def evaluate(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="python -m app.workflow.evaluate", description=__doc__)
-    p.add_argument("--workflow", required=True, help='path.json, workflow id, or "default"')
+    p.add_argument("--workflow", required=True, help='path.json, workflow id, built-in name, or "default"')
     p.add_argument("--topics", required=True, help="text file, one topic per line")
     p.add_argument("--out", default=None, help="CSV output path (default eval-<UTC timestamp>.csv)")
     p.add_argument("--audience", default="beginner")
@@ -270,7 +270,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     init_db()
-    sync_builtin_default()
+    sync_builtin_workflows()
     topics_path = Path(args.topics)
     if not topics_path.is_file():
         raise SystemExit(f"Topics file not found: {args.topics}")
