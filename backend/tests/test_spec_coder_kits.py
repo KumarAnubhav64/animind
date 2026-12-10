@@ -11,6 +11,9 @@ from app.workflow.nodes import spec_coder_kits, spec_repair
 from app.workflow.types import NodeContext
 
 
+PIPELINE_EXAMPLE = next(example for example in KITS_EXAMPLES if example["kit"] == "pipeline")
+
+
 def test_prompt_catalogue_and_examples():
     assert "key_points" not in SPEC_CODER_KITS_SYSTEM_PROMPT
     assert "envelope" in SPEC_CODER_KITS_SYSTEM_PROMPT
@@ -25,7 +28,7 @@ def test_prompt_catalogue_and_examples():
 
 def test_model_cannot_supply_free_shapes_or_fallback():
     with pytest.raises(ValidationError):
-        KitDraft.model_validate({**KITS_EXAMPLES[0], "actions": [{"op": "add_shape"}]})
+        KitDraft.model_validate({**PIPELINE_EXAMPLE, "actions": [{"op": "add_shape"}]})
     with pytest.raises(ValueError, match="available diagram kit"):
         KitDraft(kit="key_points", slots={"heading": "Test", "lines": ["Text"]}).to_spec("Test", 10)
 
@@ -51,7 +54,7 @@ def test_spec_coder_uses_bounded_compact_json(monkeypatch, response):
             raise RuntimeError("provider unavailable")
         if response == "invalid" or (response == "corrected" and len(requests) == 1):
             return KitDraft(kit="key_points", slots={})
-        return KitDraft.model_validate(KITS_EXAMPLES[0])
+        return KitDraft.model_validate(PIPELINE_EXAMPLE)
 
     monkeypatch.setattr(spec_coder_kits, "structured_call", structured)
     monkeypatch.setattr(spec_coder_kits, "spec_llm", lambda: object())
@@ -81,7 +84,7 @@ def test_kit_repair_uses_the_same_compact_schema(monkeypatch):
 
     monkeypatch.setattr(spec_coder_kits, "structured_call", structured)
     monkeypatch.setattr(spec_repair, "planner_llm", lambda: object())
-    draft = KitDraft.model_validate(KITS_EXAMPLES[0])
+    draft = KitDraft.model_validate(PIPELINE_EXAMPLE)
     state = {"kit_slots_only": True, "title": "Test", "narration": "Explain the difference.",
              "spec_json": draft.to_spec("Test", None).dump_clean_json(),
              "layout_defects": [{"object_ids": ["diagram.step1.label"], "check": "overlap"}]}

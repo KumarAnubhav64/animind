@@ -56,3 +56,11 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | Exempt specific intended geometry contacts, including a curve drawn over its axes and a force vector attached to its body. | The probe uses bounding boxes. The remaining unrelated elements still go through the usual overlap and label checks. |
 | Prefer a plot for quantity-versus-quantity claims and a force diagram for direction or balance. For the water example use gauge pressure, about 9.8 kPa per metre of depth. | Pressure at the surface is zero relative to atmospheric pressure. This distinguishes the scientific trend from a list of depth labels. |
 | Replay the same three boat scenes and original voice inputs with the existing Groq coder and vision settings, in fresh isolated storage. | The earlier boat replay supplies a like-for-like comparison of the new visual templates. |
+
+## Binary search video
+
+| Decision | Reason |
+|---|---|
+| Add a binary-search kit whose slots contain only a sorted array and target. Calculate every midpoint, comparison, and next range in the backend. | The pipeline kit lists steps but cannot depict the algorithm’s changing candidate set. Computing the trace also prevents the model from generating contradictory comparisons. |
+| Keep columns aligned across successive rows. Use blue for active cells, amber for the current midpoint, green for a match, and muted gray for discarded cells. Include each candidate count and comparison in text. | Viewers can track exactly which cells were discarded and read the state without relying on color alone. |
+| Use the same nine integers and target 23 from the worked explanation in a controlled one-scene test. Run the normal Kits scene workflow with live model selection, voiceover, layout, render, and vision. | Fixing the storyboard inputs verifies the intended 9 → 4 → 1 trace while exercising the production generation and rendering path. |

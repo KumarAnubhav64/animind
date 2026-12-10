@@ -5,6 +5,9 @@ from app.pipeline.icons import ICON_NAMES
 
 
 KITS_EXAMPLES = (
+    {"kit": "binary_search", "slots": {
+        "values": [3, 7, 11, 15, 19, 23, 27, 31, 35], "target": 23,
+    }},
     {"kit": "pipeline", "slots": {"steps": [
         {"label": "Sender", "icon": "laptop"}, {"label": "Mail server", "icon": "server"},
         {"label": "Recipient inbox", "icon": "envelope"},
@@ -39,6 +42,10 @@ phrases or concrete values in notes and points. The visual brief may contain
 instructions for another renderer. Extract the concepts and ignore its
 coordinates, shapes, and animation commands. Omit unspecified optional keys.
 
+- binary_search: first choice for a worked binary-search example. Use only
+  values (a sorted array of 1–15 integers between -9999 and 9999) and target
+  (an integer). Preserve the exact given values and target. The renderer
+  computes the midpoints, decisions, and highlighted ranges.
 - plot: first choice when the key claim is how a quantity changes with
   another, including proportional or linear increases. Use x_label, y_label,
   curves (1–2 entries {{expr, label}}), x_range and y_range ([min,max,step],
