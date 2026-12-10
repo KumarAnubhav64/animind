@@ -48,6 +48,8 @@ class VisionChecksNode(NodeType):
     loop_limits = {"fail": "max_attempts"}
     params = (
         ParamSpec(name="enabled", type="bool", default=None, label="Enabled", settings_key="vision_critique"),
+        ParamSpec(name="relevance_uncertain_fails", type="bool", default=False,
+                  label="Unsure relevance fails"),
         ParamSpec(name="max_attempts", type="int", default=2, label="Max attempts", min=1, max=5),
     )
 
@@ -67,7 +69,14 @@ class VisionChecksNode(NodeType):
         if verdict.skipped_reason:
             return {**update, "qa_warning": verdict.skipped_reason}
 
-        failed = {result.item_id: result.evidence for result in verdict.results if result.verdict == "fail"}
+        strict_ids = {item.id for item in items if item.kind == "relevance"} if params.get(
+            "relevance_uncertain_fails"
+        ) else set()
+        failed = {
+            result.item_id: result.evidence for result in verdict.results
+            if result.verdict == "fail"
+            or (result.verdict == "uncertain" and result.item_id in strict_ids)
+        }
         failures = [
             {"item_id": item.id, "text": item.text, "object_ids": item.object_ids, "evidence": failed[item.id]}
             for item in items if item.id in failed
@@ -89,7 +98,7 @@ class VisionChecksNode(NodeType):
             for r in verdict.results
         ]
         update["qa_warning"] = save_warning
-        if self.choose_branch(update, params, ctx) == "gave_up":
+        if self.choose_branch({**state, **update}, params, ctx) == "gave_up":
             best_path = best.get("best_video_path") or state.get("best_video_path")
             update["video_path"] = best_path or video_path
             warning = f"visual QA still reports {len(failures)} failed checks after {ctx.visit} attempts"
@@ -99,7 +108,9 @@ class VisionChecksNode(NodeType):
     def choose_branch(self, merged: dict, params: dict, ctx: NodeContext) -> str:
         if not merged.get("qa_failures"):
             return "pass"
-        return "gave_up" if ctx.visit >= params.get("max_attempts", 2) else "fail"
+        if merged.get("safe_kit") or ctx.visit >= params.get("max_attempts", 2):
+            return "gave_up"
+        return "fail"
 
     def artifacts(self, merged: dict, ctx: NodeContext) -> dict[str, str]:
         directory = _frames_dir(ctx)

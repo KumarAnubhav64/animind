@@ -37,6 +37,8 @@ class SpecRepairNode(NodeType):
     params = (MODEL_PARAM("planner_model"), PROMPT_PARAM("spec_repair"))
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
+        if state.get("safe_kit"):
+            return {"spec_path": False, "detail": "safe kit is not repaired"}
         render_repairs = state.get("render_spec_repairs") or 0
         if state.get("layout_defects"):
             trigger, evidence = "layout", state["layout_defects"]
