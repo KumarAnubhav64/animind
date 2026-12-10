@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 import pytest
 
@@ -33,3 +34,27 @@ def test_vector_probe_verifies_arrow_endpoints_and_units(tmp_path, x, y):
     probe = asyncio.run(probe_scene(code, tmp_path))
     defects = check_layout(probe, relations_from_spec(spec), check_unlabelled=True)
     assert not [d for d in defects if d.severity == "blocking"], defects
+
+
+@pytest.mark.render
+@pytest.mark.parametrize(("pattern", "replacement", "detail"), [
+    (
+        r"Arrow\(m_diagram_axes.c2p\(0, 0\), m_diagram_axes.c2p\(3, 4\)",
+        "Arrow(m_diagram_axes.c2p(3, 4), m_diagram_axes.c2p(0, 0)",
+        "tail and tip",
+    ),
+    (r"Arrow\(([^\n]+?), buff=0,", r"Arrow(\1, buff=0.12,", "tail and tip"),
+    (r"x_length=([\d.]+)", r"x_length=\1 * 0.9", "equal unit lengths"),
+])
+def test_vector_geometry_catches_faults_bounding_boxes_miss(tmp_path, pattern, replacement, detail):
+    spec = KitDraft(kit="vector", slots={"x": 3, "y": 4}).to_spec("Vector", 20)
+    code, changes = re.subn(pattern, replacement, compile_spec(spec, 20, "v2"), count=1)
+    assert changes == 1
+    probe = asyncio.run(probe_scene(code, tmp_path))
+    relations = relations_from_spec(spec)
+    baseline = relations.model_copy(update={"coordinate_vectors": {}})
+    assert not [d for d in check_layout(probe, baseline) if d.severity == "blocking"]
+    assert any(
+        d.check == "vector_geometry" and d.severity == "blocking" and detail in d.detail
+        for d in check_layout(probe, relations)
+    )

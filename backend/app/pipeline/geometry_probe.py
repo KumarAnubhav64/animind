@@ -35,6 +35,7 @@ PROBE_SCENE_FILE = "probe_scene.py"
 _PROBE_MEDIA_DIR = ".probe-media"
 _KILL_WAIT_S = 10
 _OUTPUT_TAIL_CHARS = 4000
+Point = tuple[float, float, float]
 
 
 class ObjBox(BaseModel):
@@ -54,6 +55,8 @@ class ObjBox(BaseModel):
     visible: bool = True
     # Extra (design 5.3 lists z-index among the probed attributes).
     z_index: float = 0.0
+    arrow_endpoints: tuple[Point, Point] | None = None
+    axes_basis: tuple[Point, Point, Point] | None = None
 
 
 class Snapshot(BaseModel):
@@ -83,7 +86,7 @@ import traceback as _probe_traceback
 from manim import ManimColor as _ProbeManimColor
 from manim import Scene as _ProbeScene
 from manim import (
-    Arrow as _ProbeArrow, Group as _ProbeGroup, ImageMobject as _ProbeImage,
+    Arrow as _ProbeArrow, Axes as _ProbeAxes, Group as _ProbeGroup, ImageMobject as _ProbeImage,
     Line as _ProbeLine, MathTex as _ProbeMathTex, Paragraph as _ProbeParagraph,
     SVGMobject as _ProbeSVG, Tex as _ProbeTex, Text as _ProbeText, VGroup as _ProbeVGroup,
     VMobject as _ProbeVMobject,
@@ -202,6 +205,11 @@ def _probe_box(m, obj_id, kind, parent):
     visible = max(fill_op, stroke_op) > 0.01 and not (
         (x1 - x0) < 1e-3 and (y1 - y0) < 1e-3
     )
+    geometry = {}
+    if isinstance(m, _ProbeArrow) and m.has_tip():
+        geometry["arrow_endpoints"] = [m.get_start().tolist(), m.get_end().tolist()]
+    if kind == "axes" and isinstance(m, _ProbeAxes):
+        geometry["axes_basis"] = [m.c2p(x, y).tolist() for x, y in ((0, 0), (1, 0), (0, 1))]
     return {
         "id": str(obj_id),
         "kind": None if kind is None else str(kind),
@@ -213,6 +221,7 @@ def _probe_box(m, obj_id, kind, parent):
         "parent": parent,
         "visible": bool(visible),
         "z_index": _probe_f(getattr(m, "z_index", 0.0)),
+        **geometry,
     }
 
 

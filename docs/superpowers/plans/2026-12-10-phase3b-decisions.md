@@ -103,3 +103,4 @@ Verification used measured PCM fixtures, a real Manim beat-timing probe, and a l
 Four real Manim probes checked both arrow endpoints and equal axis scaling, including a shallow diagonal and a straight-down vector. The focused test suite passed 13 tests. The live Director chose four scenes and all passed layout. The last scene retained a vision warning after repair because the narration promised specific colors the kit had not been asked to draw. The math evaluator also logged unrecognized kit operations. The replay uses four cues that describe the accepted diagram and decodes with both audio and video.
 
 - [Paced vector example](../../../backend/media/vector-explainer/vector-paced.mp4)
+- [Research method, implementation decisions, and paired fault test](../../results/phase3b-vector-verification.md)

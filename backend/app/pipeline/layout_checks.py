@@ -40,12 +40,13 @@ class Relations(BaseModel):
     decor: set[str] = Field(default_factory=set)
     kit_ids: set[str] = Field(default_factory=set)
     overlap_pairs: list[tuple[str, str]] = Field(default_factory=list)
+    coordinate_vectors: dict[str, tuple[str, int, int]] = Field(default_factory=dict)
 
 
 class Defect(BaseModel):
     check: Literal[
         "overlap", "out_of_frame", "clearance", "text_size", "contrast",
-        "empty_frame", "coverage", "unlabelled_object",
+        "empty_frame", "coverage", "unlabelled_object", "vector_geometry",
     ]
     severity: Literal["blocking", "warning"]
     object_ids: list[str]
@@ -76,6 +77,7 @@ def relations_from_spec(spec: SceneSpec) -> Relations:
                     rel.label_target.update(outline.label_target)
                     rel.connector_ends.update(outline.connector_ends)
                     rel.overlap_pairs.extend(outline.overlap_pairs)
+                    rel.coordinate_vectors.update(outline.coordinate_vectors)
                     rel.group_children[kit_id] = [child.id for child in outline.children]
                     rel.decor.update(child.id for child in outline.children if child.kind == "decor")
                 if kit_id in kits:
@@ -350,6 +352,26 @@ def _unlabelled(snapshot: Snapshot, relations: Relations):
             yield obj.id
 
 
+def _vector_errors(snapshot: Snapshot, relations: Relations):
+    objects = {obj.id: obj for obj in snapshot.objects if obj.visible}
+    for arrow_id, (axes_id, x, y) in relations.coordinate_vectors.items():
+        arrow = objects.get(arrow_id)
+        if arrow is None:
+            continue  # Coverage checks absent objects when they are first revealed.
+        axes = objects.get(axes_id)
+        ids = [arrow_id, axes_id]
+        if arrow.arrow_endpoints is None or axes is None or axes.axes_basis is None:
+            yield ids, "Coordinate vector requires a visible tipped arrow and measurable axes"
+            continue
+        origin, x_unit, y_unit = axes.axes_basis
+        start, tip = arrow.arrow_endpoints
+        target = tuple(o + x * (u - o) + y * (v - o) for o, u, v in zip(origin, x_unit, y_unit))
+        if math.dist(start, origin) > 1e-4 or math.dist(tip, target) > 1e-4:
+            yield ids, f"Arrow tail and tip must match (0, 0) and ({x}, {y}) on its axes"
+        elif not math.isclose(math.dist(origin, x_unit), math.dist(origin, y_unit), abs_tol=1e-4):
+            yield ids, "Coordinate vector requires equal unit lengths along x and y"
+
+
 def check_layout(
     probe: ProbeResult, relations: Relations, check_unlabelled: bool = False,
 ) -> list[Defect]:
@@ -374,6 +396,9 @@ def check_layout(
             record(check, ids, sev, detail, sugg, snap.beat, rank)
 
     for beat, snap in last_by_beat.items():
+        if relations.coordinate_vectors:
+            for ids, detail in _vector_errors(snap, relations):
+                record("vector_geometry", ids, "blocking", detail, None, beat, 0.0)
         if check_unlabelled:
             for oid in _unlabelled(snap, relations):
                 record("unlabelled_object", [oid], "blocking", f"{oid} has no visible label",

@@ -52,6 +52,7 @@ class KitOutline:
     item_children: dict[str, list[str]] = field(default_factory=dict)
     checks: list[tuple[str, list[str]]] = field(default_factory=list)
     overlap_pairs: list[tuple[str, str]] = field(default_factory=list)
+    coordinate_vectors: dict[str, tuple[str, int, int]] = field(default_factory=dict)
     cues: dict[str, KitCue] = field(default_factory=dict)
 
     def select_items(self, requested: list[str] | str | None) -> list[str]:

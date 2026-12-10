@@ -54,6 +54,7 @@ class Vector(Kit):
         outline.overlap_pairs.extend((f"{kit_id}.axes", f"{kit_id}.{part}")
                                      for part in ("arrow", "origin", "origin_label"))
         outline.overlap_pairs.append((f"{kit_id}.arrow", f"{kit_id}.origin"))
+        outline.coordinate_vectors[f"{kit_id}.arrow"] = (f"{kit_id}.axes", slots.x, slots.y)
         outline.checks.append((
             f"The arrow starts at the origin and points to ({slots.x}, {slots.y}). "
             "The panel shows its horizontal and vertical components and the arrow's length.",
