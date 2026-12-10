@@ -45,3 +45,13 @@ The Director chose four chapters. All four passed the original layout gate, but 
 
 - [Paced one-diagram replay](../../backend/media/vector-explainer/vector-paced.mp4) with local Flite narration and four timed captions.
 - [Full studio run](../../backend/media/vector-explainer/media/3e7057694ed2/final_video.mp4) with timed captions after the Groq speech quota was reached.
+
+## Kokoro narration replay
+
+The replay uses the INT8 Kokoro v1.0 ONNX model and the `af_heart` English voice. The runtime, model, and voice pack live in `~/.local/share/animind/kokoro`, isolated from the backend's Python environment. We kept the same four visual beats and paced the new render from the actual 24 kHz WAV lengths. Each cue starts 0.2 seconds after its reveal, with at least 0.85 seconds before the next beat and 2.5 seconds after the final cue.
+
+The Ryzen 5 5600H generated 14.6 seconds of speech in 7.8 seconds including model load. Peak process memory was about 305 MiB. The resulting 26.2-second video passed the geometry check and decoded with both audio and video. The replay measures CPU narration feasibility for this example. A comparison of voice quality would require a separate listening test.
+
+- [Kokoro vector replay](../../backend/media/vector-explainer/vector-kokoro.mp4)
+- [Measured timing](../../backend/media/vector-explainer/kokoro/timing.json)
+- [Kokoro model files](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0)

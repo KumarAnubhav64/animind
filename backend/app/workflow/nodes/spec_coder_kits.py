@@ -12,6 +12,7 @@ from app.pipeline.spec_compiler import compile_spec
 from app.pipeline.treatment import generate_treatment, layout_preview
 from app.schemas.spec import SceneSpecV2
 from app.prompts.spec_coder_kits import SPEC_CODER_KITS_SYSTEM_PROMPT
+from app.workflow.nodes._directed_equations import compile_directed_equations
 from app.workflow.nodes._scene_common import MODEL_PARAM, PROMPT_PARAM
 from app.workflow.nodes.spec_coder_v2 import SpecCoderV2Node
 from app.workflow.overrides import prompt_override
@@ -57,6 +58,8 @@ class SpecCoderKitsNode(SpecCoderV2Node):
     params = (MODEL_PARAM("coder_model"), PROMPT_PARAM("spec_coder_kits"))
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
+        if directed := await compile_directed_equations(state, ctx):
+            return directed
         project_id = state.get("project_id") or ctx.project_id
         title = state.get("title") or "Diagram"
         narration = state.get("narration") or ""

@@ -63,6 +63,7 @@ class Snapshot(BaseModel):
     beat: int
     t: float
     objects: list[ObjBox]
+    camera_frame: tuple[float, float, float, float] | None = None
 
 
 class ProbeResult(BaseModel):
@@ -259,12 +260,17 @@ def _probe_snapshot(scene):
         beat = int(beat)
     except Exception:
         beat = 0
-    _probe_snapshots.append({
+    snap = {
         "beat": beat,
         "t": _probe_f(scene.time),
         "tagged_objects": tagged,
         "untagged_objects": untagged,
-    })
+    }
+    frame = getattr(scene.camera, "frame", None)
+    if frame is not None:
+        snap["camera_frame"] = [float(frame.get_left()[0]), float(frame.get_bottom()[1]),
+                                float(frame.get_right()[0]), float(frame.get_top()[1])]
+    _probe_snapshots.append(snap)
 
 
 def _probe_write(error=None):
@@ -273,7 +279,8 @@ def _probe_write(error=None):
     payload = {
         "tagged": is_tagged,
         "snapshots": [
-            {"beat": s["beat"], "t": s["t"], "objects": s[key]}
+            {"beat": s["beat"], "t": s["t"], "objects": s[key],
+             "camera_frame": s.get("camera_frame")}
             for s in _probe_snapshots
         ],
     }

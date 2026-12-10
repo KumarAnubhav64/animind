@@ -139,30 +139,26 @@ async def merge_with_captions(
 
 
 def _merge(video_path: str, audio_path: str, out_path: Path) -> float:
-    video = VideoFileClip(video_path)
-    audio = AudioFileClip(audio_path)
+    """Mux narration onto the scene with ffmpeg: hold the last frame while the
+    narration finishes, otherwise trim the video to the audio length. Calling
+    ffmpeg directly is several times faster than re-encoding through MoviePy."""
+    import subprocess
 
-    if audio.duration > video.duration:
-        # Hold the last frame while narration finishes
-        last_frame = video.get_frame(max(0.0, video.duration - 0.05))
-        freeze = ImageClip(last_frame).with_duration(audio.duration - video.duration).with_start(video.duration)
-        clip = CompositeVideoClip([video, freeze]).with_duration(audio.duration)
-    else:
-        clip = video.with_duration(audio.duration)
+    from imageio_ffmpeg import get_ffmpeg_exe
 
-    clip = clip.with_audio(audio)
-    clip.write_videofile(
+    with VideoFileClip(video_path) as video, AudioFileClip(audio_path) as audio:
+        video_duration, audio_duration = video.duration, audio.duration
+    hold = max(0.0, audio_duration - video_duration)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", video_path, "-i", audio_path,
+        "-filter_complex", f"[0:v]tpad=stop_mode=clone:stop_duration={hold + 0.1:.3f},fps=24,format=yuv420p[v]",
+        "-map", "[v]", "-map", "1:a", "-t", f"{audio_duration:.3f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-movflags", "+faststart",
         str(out_path),
-        codec="libx264",
-        audio_codec="aac",
-        logger=None,
-        fps=24,
-    )
-    duration = clip.duration
-    video.close()
-    audio.close()
-    clip.close()
-    return duration
+    ]
+    subprocess.run(command, check=True, capture_output=True)
+    return audio_duration
 
 
 async def merge_audio_video(
@@ -171,8 +167,46 @@ async def merge_audio_video(
     return await asyncio.to_thread(_merge, video_path, audio_path, out_path)
 
 
+def _stitch_ffmpeg(scene_paths: list[str], out_path: Path) -> float | None:
+    """Concatenate scenes with ffmpeg when every scene has an audio track.
+    Returns None when MoviePy should handle it (e.g. caption-only scenes)."""
+    import subprocess
+
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    durations, size = [], None
+    for path in scene_paths:
+        with VideoFileClip(path) as clip:
+            if clip.audio is None:
+                return None
+            size = size or clip.size
+            durations.append(clip.duration)
+    width, height = size
+    inputs, chains = [], []
+    for index, path in enumerate(scene_paths):
+        inputs += ["-i", path]
+        chains.append(
+            f"[{index}:v]scale={width}:{height},fps=24,format=yuv420p,setsar=1[v{index}];"
+            f"[{index}:a]aresample=44100,aformat=channel_layouts=stereo[a{index}]"
+        )
+    joined = "".join(f"[v{i}][a{i}]" for i in range(len(scene_paths)))
+    graph = ";".join(chains) + f";{joined}concat=n={len(scene_paths)}:v=1:a=1[v][a]"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [get_ffmpeg_exe(), "-y", "-loglevel", "error", *inputs, "-filter_complex", graph,
+         "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+         "-c:a", "aac", "-movflags", "+faststart", str(out_path)],
+        check=True, capture_output=True,
+    )
+    return sum(durations)
+
+
 def _stitch(scene_paths: list[str], out_path: Path) -> float:
     from moviepy import concatenate_videoclips
+
+    fast = _stitch_ffmpeg(scene_paths, out_path)
+    if fast is not None:
+        return fast
 
     clips = [VideoFileClip(p) for p in scene_paths]
     target_size = clips[0].size
@@ -180,7 +214,13 @@ def _stitch(scene_paths: list[str], out_path: Path) -> float:
         c.resize = None  # avoid stale attribute issues
     final = concatenate_videoclips(clips, method="compose")
     final = final.resized(target_size) if final.size != target_size else final
-    final.write_videofile(str(out_path), codec="libx264", audio_codec="aac", logger=None)
+    final.write_videofile(
+        str(out_path),
+        codec="libx264",
+        audio_codec="aac",
+        temp_audiofile_path=str(out_path.resolve().parent),
+        logger=None,
+    )
     duration = final.duration
     for c in clips:
         c.close()

@@ -37,3 +37,20 @@ In normal production the Writer supplies the teaching ideas and target duration.
 - [Paced boat video](../../backend/media/phase3b-boat-paced/boat-paced.mp4)
 - [One frame per beat](../../backend/media/phase3b-boat-paced/beat-sheet.jpg)
 - [Cue timings](../../backend/media/phase3b-boat-paced/timing.json)
+
+## Kokoro replay through the default voiceover path
+
+The replay uses the three accepted visual specs and one narration cue per beat. Kokoro supplies the 11 WAV clips through AniMind's shared voiceover node. The measured clips drive the existing pacing compiler. The replay completed with empty Groq credentials, and each chapter passed geometry checks and contains audible speech.
+
+| Starts at | Scene | Narration cues |
+|---:|---|---:|
+| 0:00 | Pressure grows with depth | 5 |
+| 0:35 | Buoyant force from displaced water | 3 |
+| 1:02 | Density, shape, and Archimedes' principle | 3 |
+
+Kokoro‑82M INT8 and the `af_heart` voice are now the defaults. The backend reuses one local model and serializes calls through its shared phonemizer. Groq remains available as an explicit speech-provider choice. Host installations use the verified model installer, and the Docker build runs that same installer so the image contains the weights before startup.
+
+- [Boat video with Kokoro narration](../../backend/media/phase3b-boat-kokoro/boat-kokoro.mp4)
+- [Measured cue timing](../../backend/media/phase3b-boat-kokoro/timing.json)
+
+The Docker backend passed an offline test of Kokoro narration, Manim rendering, AAC muxing, and LaTeX. A non-root test caught MoviePy writing its temporary audio to the app directory. Scene merging and project stitching now write temporary audio beside the output video, in the writable media volume. The local container serves the API on port 8010 and uses its own SQLite and media volume.

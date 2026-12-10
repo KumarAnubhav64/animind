@@ -1,5 +1,9 @@
+import os
 import sys
 from pathlib import Path
+
+# Tests exercise the Groq request-budget logic; a local .env may select another provider.
+os.environ["ANIMIND_LLM_PROVIDER"] = "groq"
 
 
 sys.path.insert(0, str(Path(__file__).parent.parent))

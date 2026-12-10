@@ -660,6 +660,7 @@ def test_api_config_reports_effective_values(db, monkeypatch):
     from app.workflow.types import Workflow
 
     monkeypatch.setenv("ANIMIND_VISION_CRITIQUE", "false")
+    monkeypatch.setenv("ANIMIND_TTS_PROVIDER", "kokoro")
     monkeypatch.setenv("ANIMIND_TTS_VOICE", "diana")
     monkeypatch.setenv("ANIMIND_MATH_EXPERT_ENABLED", "false")
     get_settings.cache_clear()
@@ -668,7 +669,8 @@ def test_api_config_reports_effective_values(db, monkeypatch):
     assert cfg["workflow"]["name"] == "Default"
     assert cfg["vision"]["enabled"] is False
     assert cfg["models"]["vision"] is None
-    assert cfg["tts"]["voice"] == "diana"
+    assert cfg["tts"]["provider"] == "kokoro"
+    assert cfg["tts"]["voice"] == "af_bella"
     assert cfg["tts"]["enabled"] is True
     assert cfg["math_expert"]["enabled"] is False
     assert cfg["codegen_mode"] == "spec"
@@ -684,7 +686,7 @@ def test_api_config_reports_effective_values(db, monkeypatch):
     assert cfg["workflow"]["name"] == "Mine"
     assert cfg["vision"]["enabled"] is True
     assert cfg["models"]["vision"] == get_settings().vision_model
-    assert cfg["tts"]["voice"] == "troy"
+    assert cfg["tts"]["voice"] == "am_fenrir"
 
 
 # --- artifacts (final review item 3) -----------------------------------------------------

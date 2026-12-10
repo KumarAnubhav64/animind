@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 
+from app.agents.tts import speech_model_and_voice
 from app.api.runs import router as runs_router
 from app.api.workflows import router as workflows_router
 from app.config import get_settings
@@ -141,6 +142,8 @@ async def update_scene(scene_id: str, req: SceneUpdate):
         raise HTTPException(404, "Scene not found")
     if job_manager.is_busy(current.project_id):
         raise HTTPException(409, "Cannot edit a project while production is running")
+    if "narration" in fields and fields["narration"] != current.narration:
+        fields["equation_shots"] = None
     scene = scene_repo.update(scene_id, **fields)
     if scene is None:
         raise HTTPException(404, "Scene not found")
@@ -231,6 +234,7 @@ async def public_config():
     spec_mode = any(n.type == "spec_coder" for n in wf.nodes)
     raw_mode = any(n.type == "raw_coder" for n in wf.nodes)
     coder_type = "spec_coder" if spec_mode else "raw_coder"
+    voice_model, voice = speech_model_and_voice(settings, param("voiceover", "voice"))
     return {
         "workflow": {"id": workflow_id, "name": workflow_name},
         "models": {
@@ -242,8 +246,9 @@ async def public_config():
         },
         "tts": {
             "enabled": bool(param("voiceover", "enabled", absent=False)),
-            "model": settings.tts_model,
-            "voice": param("voiceover", "voice") or settings.tts_voice,
+            "provider": settings.tts_provider,
+            "model": voice_model,
+            "voice": voice,
             "fallback": "muted animation with burned-in captions",
         },
         "codegen_mode": "spec" if spec_mode else ("raw" if raw_mode else settings.codegen_mode),

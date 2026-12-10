@@ -33,7 +33,7 @@ A multi-agent "animation studio" pipeline (LangGraph + ChatGroq):
 | Frontend | Next.js 14, Tailwind, SSE live progress |
 | Backend | FastAPI, SQLAlchemy (repository/service layers), uv |
 | Agents | LangGraph, langchain-groq (gpt-oss-120b), optional AgentRouter vision QA |
-| Media | Manim CE, moviepy, Groq TTS (Orpheus) |
+| Media | Manim CE, MoviePy, local Kokoro TTS |
 
 ## Run it
 
@@ -42,6 +42,7 @@ Backend (requires [uv](https://docs.astral.sh/uv/), ffmpeg, and a Groq API key):
 ```bash
 cd backend
 uv sync
+uv run python scripts/install_kokoro.py
 cp .env.example .env         # add your ANIMIND_GROQ_API_KEY
 uv run uvicorn app.main:app --port 8000
 ```
@@ -56,6 +57,27 @@ npm run dev                  # http://localhost:3000
 
 Flow: enter a topic → storyboard appears → **Produce all scenes** → watch live
 per-scene progress → edit narration / regenerate scenes → play & download the MP4.
+
+### Run the backend in Docker
+
+The image includes Kokoro's INT8 model and voice pack, Manim, and FFmpeg. It uses
+Kokoro on the CPU for narration. Set a Groq key in `backend/.env` for storyboard
+and code generation. Start the frontend as shown above and point it to the
+backend on port 8000.
+
+```bash
+docker build -t animind-kokoro:local backend
+docker run --rm --name animind-backend \
+  --env-file backend/.env \
+  -p 127.0.0.1:8000:8000 \
+  -v animind-data:/data \
+  animind-kokoro:local
+```
+
+The `animind-data` volume stores SQLite and rendered media. Set
+`ANIMIND_TTS_PROVIDER=groq` to use Groq for speech. The default Kokoro model
+directory is `~/.local/share/animind/kokoro` on the host and `/opt/kokoro` inside
+the container.
 
 ## Repo map
 

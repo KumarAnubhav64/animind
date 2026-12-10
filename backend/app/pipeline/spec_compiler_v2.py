@@ -72,6 +72,7 @@ class SpecCompilerV2(SpecCompiler):
             spec = SceneSpecV2.model_validate(spec.model_dump(by_alias=True))
         super().__init__(spec, target_duration, tags=True)
         self.kit_reveals = {}
+        self.uses_motion_camera = False
         self.group_members: dict[str, list[str]] = {}  # group id -> member ids
 
     def _all_targets(self) -> list[str]:
@@ -193,6 +194,10 @@ class SpecCompilerV2(SpecCompiler):
             if item in shown:
                 continue
             children = outline.item_children[item]
+            if outline.equation_cameras:
+                self._reveal_equation(kit_id, outline, item, shown)
+                shown.add(item)
+                continue
             anims = []
             roots = []
             for child in children:
@@ -209,6 +214,37 @@ class SpecCompilerV2(SpecCompiler):
             self.emit(f"self.play({', '.join(anims)}, run_time={duration:g})", duration)
             self.emit(f"self.add({group}.add({', '.join(roots)}))")
             shown.add(item)
+
+    def _reveal_equation(self, kit_id, outline, item, shown):
+        self.uses_motion_camera = True
+        equation, caption = map(_var, outline.item_children[item])
+        group = _var(kit_id)
+        shot = outline.equation_cameras[item]
+        frame = "self.camera.frame"
+        if shot == "wide":
+            camera = f"{frame}.animate.set_width(config.frame_width).move_to(ORIGIN)"
+        else:
+            requested_width = 8.2 if shot == "close_up" else 11.1
+            focus = f"VGroup({equation}, {caption})"
+            camera = (
+                f"{frame}.animate.set_width(max({requested_width}, {focus}.width + 0.8, "
+                f"({focus}.height + 0.8) * config.frame_width / config.frame_height))"
+                f".move_to({focus}.get_center())"
+            )
+        anims = [f"FadeIn({caption})", camera]
+        previous = next((name for name in reversed(outline.items) if name in shown), None)
+        if previous:
+            old_equation, old_caption = map(_var, outline.item_children[previous])
+            self.emit(f"self.remove({group})")
+            self.emit(f"{group}.remove({old_equation}, {old_caption})")
+            self.emit(f"self.add({old_equation}, {old_caption})")
+            anims += [f"TransformMatchingTex({old_equation}, {equation})", f"FadeOut({old_caption})"]
+        else:
+            anims.append(f"Write({equation})")
+        duration = outline.cues[item].reveal_seconds
+        self.emit(f"self.play({', '.join(anims)}, run_time={duration:g})", duration)
+        self.emit(f"self.remove({equation}, {caption})")
+        self.emit(f"self.add({group}.add({equation}, {caption}))")
 
     def op_reveal(self, a: SpecActionV2):
         self._reveal_kit(a.target, a.items)

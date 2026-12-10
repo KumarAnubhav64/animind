@@ -827,7 +827,7 @@ class SpecCompiler:
                 "        self.set_camera_orientation(phi=60 * DEGREES, theta=-45 * DEGREES)\n"
             )
         else:
-            scene_class = "Scene"
+            scene_class = "MovingCameraScene" if getattr(self, "uses_motion_camera", False) else "Scene"
             camera_init = '        self.camera.background_color = "#1c1c1c"\n'
 
         return (

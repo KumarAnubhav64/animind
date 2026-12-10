@@ -105,6 +105,17 @@ def _vision_llm():
     """Primary vision model via AgentRouter (OpenAI-compatible) when configured,
     else ChatGroq (for accounts that have a vision model directly)."""
     settings = get_settings()
+    if getattr(settings, "llm_provider", "groq") == "openai" and getattr(settings, "llm_api_key", ""):
+        from app.agents.llm import gated_chat_openai
+
+        return gated_chat_openai(
+            model=settings.vision_model,
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            temperature=0.0,
+            timeout=120,
+            default_headers={"User-Agent": "animind/1.0"},
+        )
     if settings.router_api_key:
         from langchain_openai import ChatOpenAI
 
@@ -134,6 +145,17 @@ def _vision_llm_fallback():
     Returns None if not configured."""
     settings = get_settings()
     model = settings.vision_model_fallback
+    if model and getattr(settings, "llm_provider", "groq") == "openai" and getattr(settings, "llm_api_key", ""):
+        from app.agents.llm import gated_chat_openai
+
+        return gated_chat_openai(
+            model=model,
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            temperature=0.0,
+            timeout=120,
+            default_headers={"User-Agent": "animind/1.0"},
+        )
     if not model or not settings.groq_api_key:
         return None
     from langchain_groq import ChatGroq

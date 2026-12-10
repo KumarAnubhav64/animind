@@ -129,6 +129,8 @@ async def generate_storyboard(project_id: str):
                 title=_sanitize_text(scene_plan.title),
                 narration=_sanitize_text(scene_plan.narration),
                 visual_description=_sanitize_text(scene_plan.visual_description),
+                equation_shots=[shot.model_dump() for shot in scene_plan.equation_shots]
+                if scene_plan.equation_shots else None,
                 status="pending",
             )
         # Save assistant acknowledgment

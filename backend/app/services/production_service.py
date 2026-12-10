@@ -467,7 +467,7 @@ def _workflow_message(node: str, update: dict) -> str:
     return f"{message} {error}" if error else message
 
 
-async def _wait_for_storyboard(project_id: str, timeout_s: float = 240.0) -> list[Scene]:
+async def _wait_for_storyboard(project_id: str, timeout_s: float = 900.0) -> list[Scene]:
     """Block until the background storyboard task has written this project's
     scenes. Storyboard generation starts at project creation; producing before
     it finishes used to race ahead with zero scenes and fail at restitch with

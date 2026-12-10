@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,16 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_api_key_backup: str = ""  # second Groq key used after primary-key retries are exhausted
+    # "groq" (default) or "openai" for any OpenAI-compatible gateway such as TokenHarbor.
+    # With "openai", planner/coder/fixer/fallback models use llm_base_url + llm_api_key and
+    # Groq's 8k per-request trimming is skipped.
+    llm_provider: Literal["groq", "openai"] = "groq"
+    llm_base_url: str = "https://tokenharbor.ai/v1"
+    llm_api_key: str = ""
+    # Free gateways cap requests in flight (Coarena free: 2 per account). Calls beyond
+    # this many per process wait their turn instead of failing with 429.
+    llm_max_concurrency: int = 1
+    llm_max_retries: int = 10
 
     planner_model: str = "openai/gpt-oss-120b"  # only model that handles nested json_schema reliably
     coder_model: str = "openai/gpt-oss-120b"  # strongest codegen
@@ -36,8 +47,10 @@ class Settings(BaseSettings):
     math_expert_max_attempts: int = 1
     math_expert_model: str | None = None  # stronger router model for the subject-expert gate; None = fixer model
     langsmith_tracing: bool = False
-    tts_model: str = "canopylabs/orpheus-v1-english"
-    tts_voice: str = "autumn"  # autumn|diana|hannah|austin|daniel|troy
+    tts_provider: Literal["kokoro", "groq"] = "kokoro"
+    tts_model: str = "canopylabs/orpheus-v1-english"  # Used by the Groq provider.
+    tts_voice: str | None = None
+    kokoro_model_dir: Path = Path.home() / ".local/share/animind/kokoro"
 
     max_scene_retries: int = 5
     max_parallel_scenes: int = 2  # free-tier TPM: 120b codegen is ~5k tokens/call

@@ -5,6 +5,23 @@ from pydantic import BaseModel, Field
 from app.prompts.mayer import MAYER_PRINCIPLES
 from app.schemas import Storyboard
 
+EQUATION_DIRECTION = r"""
+For a scene whose main teaching job is a worked calculation or derivation, plan
+it in equation_shots. Use one shot per spoken sentence (2–5), in that order.
+Each shot has terms (an array of LaTeX math fragments without dollar delimiters),
+caption (a short explanation of what changed), camera (wide, close_up, or pan),
+and optional emphasis (the one-based index of the term that matters).
+Start wide. Use close_up for the key operation, pan when moving to a new result,
+and wide when returning to the overview. Set emphasis on the shot that isolates
+the key quantity; the renderer always zooms in on an emphasized term. Ordinary diagram scenes should omit
+equation_shots. Prefer a separate diagram scene for a graph or physical example.
+For example, a shot can use ["0.10", "\\times", "10", "=", "1"] to isolate
+the extra dollar earned by the previous year's interest. Use plain arithmetic
+and common math commands such as \\frac, \\sqrt, \\times, and \\approx.
+Do not use colors or positions to identify terms in narration. The renderer
+assigns those details from the shot plan. Check all intermediate values.
+"""
+
 DIRECTOR_SYSTEM_PROMPT = """\
 You are the director of an educational animation studio. You receive the writer's \
 script outline and turn it into a shot-by-shot storyboard for a Manim-animated \

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Index, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, Float, Index, ForeignKey, Integer, JSON, String, Text, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.storage import resolve_stored
@@ -69,6 +69,7 @@ class Scene(Base):
     title: Mapped[str] = mapped_column(Text)
     narration: Mapped[str] = mapped_column(Text)
     visual_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    equation_shots: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     manim_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String, default="pending")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -88,6 +89,7 @@ class Scene(Base):
             "title": self.title,
             "narration": self.narration,
             "visual_description": self.visual_description,
+            "equation_shots": self.equation_shots,
             "manim_code": self.manim_code,
             "spec_json": self.spec_json,
             "treatment_md": self.treatment_md,

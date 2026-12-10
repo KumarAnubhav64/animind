@@ -10,15 +10,25 @@ from typing import Any, NotRequired, TypedDict
 
 from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
+from app.agents.coverage import (
+    COVERAGE_SYSTEM_PROMPT,
+    CoverageReport,
+    align_requirements,
+    coverage_prompt,
+    is_grounded,
+    revision_issues,
+)
 from app.config import get_settings
 from app.prompts.director import (
     DIRECTOR_SYSTEM_PROMPT,
+    EQUATION_DIRECTION,
     director_revision_prompt,
     director_user_prompt,
 )
 from app.prompts.producer import FeasibilityReport, PRODUCER_SYSTEM_PROMPT
 from app.prompts.writer import ScriptOutline, WRITER_SYSTEM_PROMPT
 from app.schemas import Storyboard
+from app.schemas.equation import unfinished_shots
 from app.pipeline.events import publish
 from app.workflow.overrides import prompt_override
 
@@ -39,6 +49,9 @@ class StudioState(TypedDict):
     revisions: int
     approved: bool
     scene_limit: NotRequired[int]
+    equation_direction: NotRequired[bool]
+    topic_requirements: NotRequired[list[str] | None]
+    topic_coverage: NotRequired[list[int] | None]
 
 
 async def research_node(state: StudioState) -> dict[str, Any]:
@@ -107,6 +120,9 @@ async def direct_node(state: StudioState) -> dict[str, Any]:
         )
     limit = state.get("scene_limit", get_settings().max_scenes)
     prompt += f"\n\nChoose the number of scenes the explanation needs, from 1 to {limit}."
+    prompt += "\nCover everything the topic explicitly asks the video to show, derive or compare."
+    if state.get("equation_direction"):
+        prompt += EQUATION_DIRECTION
     storyboard = await structured_call(
         planner_llm(),
         [("system", prompt_override("director", DIRECTOR_SYSTEM_PROMPT)), ("human", prompt)],
@@ -126,7 +142,29 @@ async def review_node(state: StudioState) -> dict[str, Any]:
         return {"approved": False, "issues": [
             f"Combine related scenes into at most {limit} scenes while preserving every key idea."
         ]}
+    scenes = (state.get("storyboard") or {}).get("scenes", [])
+    frozen = state.get("topic_requirements")
+    report = await structured_call(
+        planner_llm(),
+        [("system", COVERAGE_SYSTEM_PROMPT),
+         ("human", coverage_prompt(state["topic"], state["storyboard"], frozen))],
+        CoverageReport,
+        project_id=state.get("project_id"),
+    )
+    items = align_requirements(report, frozen)
+    requirements = [item.requirement for item in items]
+    gaps = revision_issues(items, scenes) + unfinished_shots(state.get("storyboard") or {})
+    covered = sum(is_grounded(item, scenes) for item in items)
+    logger.info("coverage: %s/%s topic requirements grounded", covered, len(items))
+    if state.get("project_id"):
+        await publish(state["project_id"], {"type": "workflow", "agent": "Producer", "node": "coverage", "message": f"Topic coverage: {covered}/{len(items)} requests grounded in narration.", "details": {"requirements": [{**item.model_dump(), "grounded": is_grounded(item, scenes)} for item in items]}})
+    if gaps:
+        return {"approved": False, "issues": gaps, "topic_requirements": requirements,
+                "topic_coverage": [covered, len(items)]}
     brief = f"Production scene limit: {limit}.\n"
+    if requirements:
+        brief += ("The topic explicitly requires these; never ask to remove or defer them, "
+                  "shorten other material instead: " + "; ".join(requirements) + ".\n")
     target_duration = (state.get("outline") or {}).get("target_duration_seconds")
     if target_duration is not None:
         brief += f"Writer's target video duration: {target_duration} seconds.\n"
@@ -142,4 +180,5 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     logger.info("producer: approved=%s issues=%s", report.approved, len(report.issues))
     if state.get("project_id"):
         await publish(state["project_id"], {"type": "workflow", "agent": "Producer", "node": "review", "message": "Storyboard approved for production." if report.approved else f"Storyboard needs revision: {len(report.issues)} issue(s).", "details": {"approved": report.approved, "issues": report.issues}})
-    return {"approved": report.approved, "issues": report.issues}
+    return {"approved": report.approved, "issues": report.issues,
+            "topic_requirements": requirements, "topic_coverage": [covered, len(items)]}

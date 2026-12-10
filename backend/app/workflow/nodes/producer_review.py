@@ -13,7 +13,7 @@ class ProducerReviewNode(NodeType):
     legacy_name = "review"
     agent_label = "Producer"
     requires = ("storyboard",)
-    produces = ("approved", "issues", "revisions")
+    produces = ("approved", "issues", "revisions", "topic_requirements", "topic_coverage")
     branches = ("approved", "revise")
     loop_limits = {"revise": "max_revisions"}
     params = (

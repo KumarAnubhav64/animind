@@ -1,0 +1,83 @@
+import asyncio
+
+import pytest
+from pydantic import ValidationError
+
+from app.pipeline.geometry_probe import probe_scene
+from app.pipeline.layout_checks import check_layout, relations_from_spec
+from app.schemas.equation import EquationShot
+from app.schemas.spec import SceneSpecV2
+from app.workflow.nodes.spec_coder import SpecCoderNode
+from app.workflow.nodes.spec_coder_kits import SpecCoderKitsNode
+from app.workflow.types import NodeContext
+
+
+@pytest.mark.parametrize("command", [r"\input{file}", r"\include{file}", r"\unknown{x}", "{10"])
+def test_director_equations_accept_only_supported_math(command):
+    with pytest.raises(ValidationError):
+        EquationShot(terms=[command], caption="Example")
+
+
+@pytest.mark.render
+@pytest.mark.parametrize("node", [SpecCoderNode(), SpecCoderKitsNode()])
+def test_spec_coder_compiles_directors_camera_shots(node, tmp_path):
+    shots = [
+        {"terms": ["100", "+", "10", "=", "110"], "caption": "Year one", "camera": "wide"},
+        {"terms": ["0.10", r"\times", "10", "=", "1"], "caption": "Extra interest",
+         "camera": "close_up", "emphasis": 5},
+        {"terms": ["100", "(1.1)^3", "=", "133.10"], "caption": "Year three", "camera": "pan"},
+        {"terms": ["133.10", "-", "130", "=", "3.10"], "caption": "Difference", "camera": "wide"},
+    ]
+    duration = 18
+    cues = [{"text": shot["caption"], "start": 3.2 + 4 * i, "end": 5.5 + 4 * i}
+            for i, shot in enumerate(shots)]
+    result = asyncio.run(node.run(
+        {"title": "Compound interest", "equation_shots": shots,
+         "narration_cues": cues, "audio_duration": duration},
+        {}, NodeContext(graph_node_id=node.type, visit=1, workdir=tmp_path),
+    ))
+    assert result["spec_mode"] == "v2"
+    assert "TransformMatchingTex(" in result["code"]
+    spec = SceneSpecV2.model_validate_json(result["spec_json"])
+    assert [beat.narration_cue for beat in spec.beats] == [1, 2, 3, 4]
+    probe = asyncio.run(probe_scene(result["code"], tmp_path / "verification"))
+    frames = {snap.beat: snap.camera_frame for snap in probe.snapshots}
+    widths = [frames[i][2] - frames[i][0] for i in range(4)]
+    centers = [(frames[i][2] + frames[i][0]) / 2 for i in range(4)]
+    assert widths[1] < widths[2] < widths[0] == pytest.approx(widths[3])
+    assert centers[1] < centers[0] < centers[2]
+    assert centers[3] == pytest.approx(0)
+    assert not [d for d in check_layout(probe, relations_from_spec(spec)) if d.severity == "blocking"]
+
+
+@pytest.mark.parametrize(("term", "expected"), [
+    ("$100", r"\$100"), ("100 × 1.1", r"100 \times 1.1"), ("$x+1$", "x+1"), (r"\quad", r"\quad"),
+])
+def test_director_equation_terms_accept_common_model_habits(term, expected):
+    assert EquationShot(terms=[term], caption="c").terms == [expected]
+
+
+def test_invalid_equation_shots_fall_back_without_failing_the_storyboard():
+    from app.schemas import Storyboard
+
+    board = Storyboard(title="t", description="d", scenes=[
+        {"title": "a", "narration": "n", "visual_description": "v",
+         "equation_shots": [{"terms": [r"\input{x}"], "caption": "c"}, {"terms": ["1"], "caption": "c"}]},
+        {"title": "b", "narration": "n", "visual_description": "v",
+         "equation_shots": [{"terms": ["$100"], "caption": "c"}, {"terms": ["1"], "caption": "c"}]},
+    ])
+    assert board.scenes[0].equation_shots is None
+    assert board.scenes[1].equation_shots[0].terms == [r"\$100"]
+
+
+def test_unfinished_equation_shots_are_sent_back():
+    from app.schemas.equation import unfinished_shots
+
+    board = {"scenes": [{"equation_shots": [
+        {"terms": ["300", r"\\times", "9.8", "="]},
+        {"terms": ["1000", r"\\times", "1.5", r"\\approx"]},
+        {"terms": ["300", r"\\times", "9.8", "=", "2940"]},
+        {"terms": ["x", "-", "1"]},
+    ]}]}
+    issues = unfinished_shots(board)
+    assert len(issues) == 2 and "shot 1" in issues[0] and "shot 2" in issues[1]

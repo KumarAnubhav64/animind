@@ -46,7 +46,7 @@ class Relations(BaseModel):
 class Defect(BaseModel):
     check: Literal[
         "overlap", "out_of_frame", "clearance", "text_size", "contrast",
-        "empty_frame", "coverage", "unlabelled_object", "vector_geometry",
+        "empty_frame", "coverage", "unlabelled_object", "vector_geometry", "camera_framing",
     ]
     severity: Literal["blocking", "warning"]
     object_ids: list[str]
@@ -406,6 +406,17 @@ def check_layout(
         adds = relations.beat_adds.get(beat, [])
         removed = set(relations.beat_removes.get(beat, []))
         by_id = {o.id: o for o in snap.objects}
+
+        if snap.camera_frame:
+            left, bottom, right, top = snap.camera_frame
+            for oid in adds:
+                obj = by_id.get(oid)
+                if obj is None or obj.kind not in {"equation", "text"} or not obj.visible:
+                    continue
+                if obj.x0 < left or obj.y0 < bottom or obj.x1 > right or obj.y1 > top:
+                    record("camera_framing", [oid], "blocking",
+                           f"{oid} is cropped by the camera at the end of beat {beat}",
+                           None, beat, 0.0)
 
         if probe.tagged:
             for oid in adds:

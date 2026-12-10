@@ -3,11 +3,14 @@ import time
 import random
 import asyncio
 import itertools
+import threading
+import weakref
 
 from functools import lru_cache
 from typing import TypeVar
 
 from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
 
 from app.config import get_settings
 
@@ -61,8 +64,77 @@ _PLANNER_MAX_TOKENS = 3072
 _SPEC_MAX_TOKENS = 2048
 
 
+# OpenAI-compatible gateways have no 8k request cap, so code and spec output
+# can use a larger reservation than Groq's free tier allows.
+_OPENAI_MIN_MAX_TOKENS = 8192
+
+
+def _uses_groq() -> bool:
+    return getattr(get_settings(), "llm_provider", "groq") == "groq"
+
+
+_GATE_LOCK = threading.Lock()
+_ASYNC_GATES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+_SYNC_GATE: threading.BoundedSemaphore | None = None
+
+
+def _gate_size() -> int:
+    return max(1, int(getattr(get_settings(), "llm_max_concurrency", 1) or 1))
+
+
+def _async_gate() -> asyncio.Semaphore:
+    """One semaphore per event loop (asyncio primitives are loop-bound)."""
+    loop = asyncio.get_running_loop()
+    with _GATE_LOCK:
+        gate = _ASYNC_GATES.get(loop)
+        if gate is None:
+            gate = _ASYNC_GATES[loop] = asyncio.Semaphore(_gate_size())
+        return gate
+
+
+def _sync_gate() -> threading.BoundedSemaphore:
+    global _SYNC_GATE
+    with _GATE_LOCK:
+        if _SYNC_GATE is None:
+            _SYNC_GATE = threading.BoundedSemaphore(_gate_size())
+        return _SYNC_GATE
+
+
+class GatedChatOpenAI(ChatOpenAI):
+    """ChatOpenAI whose requests queue behind a process-wide limit, so a free
+    gateway's in-flight cap makes calls wait instead of failing."""
+
+    async def _agenerate(self, *args, **kw):
+        async with _async_gate():
+            return await super()._agenerate(*args, **kw)
+
+    def _generate(self, *args, **kw):
+        with _sync_gate():
+            return super()._generate(*args, **kw)
+
+
+def gated_chat_openai(**kwargs) -> GatedChatOpenAI:
+    kwargs.setdefault("max_retries", getattr(get_settings(), "llm_max_retries", 10))
+    return GatedChatOpenAI(**kwargs)
+
+
+def _openai_compatible(model: str, temperature: float, max_tokens: int | None = None):
+    s = get_settings()
+    return gated_chat_openai(
+        model=model,
+        api_key=s.llm_api_key,
+        base_url=s.llm_base_url,
+        temperature=temperature,
+        max_tokens=max(max_tokens or 0, _OPENAI_MIN_MAX_TOKENS),
+        timeout=180,
+        default_headers={"User-Agent": "animind/1.0"},
+    )
+
+
 def _groq(model: str, temperature: float, api_key: str | None = None, max_tokens: int | None = None) -> ChatGroq:
     s = get_settings()
+    if getattr(s, "llm_provider", "groq") == "openai":
+        return _openai_compatible(model, temperature, max_tokens)
     kwargs: dict = {}
     if max_tokens:
         kwargs["max_tokens"] = max_tokens
@@ -244,7 +316,7 @@ def _fit_to_budget(
          proportional share of the budget and only the middle is cut.
     Returns the input unchanged when it already fits.
     """
-    if not messages:
+    if not messages or not _uses_groq():
         return messages
     ceiling = max_input_tokens or (_GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - max_tokens - extra_input_tokens)
     ceiling = max(128, ceiling)

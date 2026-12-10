@@ -1,8 +1,10 @@
+import logging
 import re
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from app.schemas.equation import EquationShots
 
 SceneStatus = Literal[
     "pending", "tts", "coding", "rendering", "merging", "ready", "failed"
@@ -20,6 +22,19 @@ class ScenePlan(BaseModel):
     visual_description: str = Field(
         description="Concrete description of what the animation should show"
     )
+    equation_shots: EquationShots | None = None
+
+    @field_validator("equation_shots", mode="wrap")
+    @classmethod
+    def _drop_invalid_equation_shots(cls, value, handler):
+        """An unusable equation plan falls back to normal scene coding instead of
+        invalidating the whole storyboard."""
+        try:
+            return handler(value)
+        except ValidationError as error:
+            logging.getLogger("animind.storyboard").warning(
+                "dropping invalid equation_shots: %s", str(error).splitlines()[0])
+            return None
 
 
 class Storyboard(BaseModel):
@@ -64,6 +79,7 @@ class SceneOut(BaseModel):
     title: str
     narration: str
     visual_description: str | None
+    equation_shots: EquationShots | None = None
     manim_code: str | None
     spec_json: str | None = None
     treatment_md: str | None = None

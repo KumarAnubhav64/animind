@@ -1,0 +1,91 @@
+"""Director-authored equations and semantic camera directions."""
+
+import re
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+
+_MATH_COMMANDS = frozenset("""
+    frac sqrt cdot times div pm approx neq le leq ge geq left right
+    sin cos tan log ln exp sum prod int lim infty pi theta alpha beta gamma
+    delta Delta lambda mu sigma Sigma omega vec hat binom
+    quad qquad text mathrm mathbf boldsymbol cdots ldots dots to rightarrow Rightarrow
+    leftarrow implies overline underbrace overbrace bar tilde prime circ degree percent
+""".split())
+_COMMAND = re.compile(r"\\([A-Za-z]+|[%$ ,!;])")
+_MATH_CHARACTERS = re.compile(r"[A-Za-z0-9+\-*/=(),.\[\]{}_^<> |]*")
+
+
+def _validate_tex(value: str) -> str:
+    for match in _COMMAND.finditer(value):
+        command = match[1]
+        if command.isalpha() and command not in _MATH_COMMANDS:
+            raise ValueError(f"Unsupported math command: {command}")
+    if not _MATH_CHARACTERS.fullmatch(_COMMAND.sub("", value)):
+        raise ValueError("Use math symbols and supported LaTeX commands")
+    depth = 0
+    for char in value:
+        if char == "{":
+            depth += 1
+        if char == "}":
+            depth -= 1
+        if depth < 0:
+            break
+    if depth:
+        raise ValueError("LaTeX braces must balance within each term")
+    return value
+
+
+_UNICODE_MATH = {"×": r"\times", "÷": r"\div", "≈": r"\approx", "≤": r"\le", "≥": r"\ge", "−": "-", "·": r"\cdot"}
+
+
+def _normalize_tex(value):
+    """Accept common model habits: $...$ delimiters, currency signs and Unicode operators."""
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if len(value) > 2 and value.startswith("$") and value.endswith("$") and value.count("$") == 2:
+        value = value[1:-1]
+    value = re.sub(r"(?<!\\)\$", r"\\$", value)
+    for char, tex in _UNICODE_MATH.items():
+        value = value.replace(char, tex)
+    return value
+
+
+TexTerm = Annotated[str, BeforeValidator(_normalize_tex),
+                    StringConstraints(strip_whitespace=True, min_length=1, max_length=48),
+                    AfterValidator(_validate_tex)]
+
+
+class EquationShot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    terms: list[TexTerm] = Field(min_length=1, max_length=12)
+    caption: str = Field(min_length=1, max_length=54)
+    camera: Literal["wide", "close_up", "pan"] = "wide"
+    emphasis: int | None = Field(default=None, ge=1, le=12, description="One-based term to highlight")
+
+
+EquationShots = Annotated[list[EquationShot], Field(min_length=2, max_length=5)]
+
+
+def shot_camera(shot: EquationShot) -> str:
+    """The camera a shot renders with: a highlighted term always gets a close-up."""
+    return "close_up" if shot.emphasis and shot.emphasis <= len(shot.terms) else shot.camera
+
+
+_DANGLING = re.compile(r"(=|\\approx|\\times|\\cdot|\\div|[+\-*/]|\\quad|\\to|\\Rightarrow)\s*$")
+
+
+def unfinished_shots(storyboard: dict) -> list[str]:
+    """Shots whose equation stops on an operator, e.g. '... 9.8 m/s^2 =' with no result."""
+    issues = []
+    for number, scene in enumerate(storyboard.get("scenes", []), 1):
+        for index, shot in enumerate(scene.get("equation_shots") or [], 1):
+            text = " ".join(shot.get("terms") or [])
+            if _DANGLING.search(text):
+                issues.append(
+                    f"Scene {number}, equation shot {index} ends with an operator ('{text[-24:]}'). "
+                    "Finish it with its result in the same shot, or split a long chain into two shots."
+                )
+    return issues
