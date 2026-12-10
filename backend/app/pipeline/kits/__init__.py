@@ -1,2 +1,2 @@
 """Built-in diagram kits."""
-from . import pipeline  # noqa: F401
+from . import comparison, key_points, labelled_diagram, pipeline  # noqa: F401
