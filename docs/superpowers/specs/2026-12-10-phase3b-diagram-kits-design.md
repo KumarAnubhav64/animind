@@ -167,7 +167,7 @@ The expansion emits the relations (`inside`, `label`→target, connector endpoin
 ### D19. When the safe kit fires and what it is built from
 - **Trigger, Kits studio only:** (a) the spec coder fails outright or returns a spec that fails validation, or (b) spec repair runs out of attempts. In the Kits studio, `generate_spec_with` must not drop to raw `generate_code`; it returns a failure that routes to `safe_kit_fallback`. Other studios keep today's behaviour.
 - **Content, no LLM call:** a `key_points` layout made of the scene title, up to 3 short lines taken from the narration's sentences (clause-trimmed to ≤ 60 characters), and one icon matched by keyword from the icon registry's synonyms (none if no match). It is deliberately plain, so a viewer still sees the narration's claim rather than generic labels.
-- It goes through `layout_check` (repair disabled for it) and `vision_checks` as normal.
+- It goes straight to render, skipping `layout_check`, because routing it there would loop it back into spec repair. The eval probe still measures its layout. `vision_checks` runs on it but cannot send it back for repair: a failure is accepted as `gave_up`. Spec repair refuses safe-kit specs, and a second safe-kit visit fails the scene.
 - The eval counts it as a **fallback**, separate from failure, and reports the rate (D15).
 
 ### D20. New checks are per-studio settings; measurement covers all studios
