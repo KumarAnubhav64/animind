@@ -81,3 +81,18 @@ def test_unfinished_equation_shots_are_sent_back():
     ]}]}
     issues = unfinished_shots(board)
     assert len(issues) == 2 and "shot 1" in issues[0] and "shot 2" in issues[1]
+
+
+def test_spoken_calculations_must_be_shown():
+    from app.schemas.equation import unshown_calculations
+
+    spoken = "Ten percent of $121 is $12.10, so $121 plus $12.10 equals $133.10."
+    board = {"scenes": [
+        {"narration": spoken, "visual_description": "Bars grow."},
+        {"narration": spoken, "visual_description": "Bars grow.",
+         "equation_shots": [{"terms": ["121", "+", "12.10", "=", "133.10"]}]},
+        {"narration": spoken, "visual_description": "Phase 2: equation 121 + 12.10 = 133.10 below."},
+        {"narration": "A boat floats because water pushes up harder underneath.", "visual_description": "Hull."},
+    ]}
+    issues = unshown_calculations(board)
+    assert len(issues) == 1 and issues[0].startswith("Scene 1 ")

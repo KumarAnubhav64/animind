@@ -89,3 +89,23 @@ def unfinished_shots(storyboard: dict) -> list[str]:
                     "Finish it with its result in the same shot, or split a long chain into two shots."
                 )
     return issues
+
+
+_NUMBER = r"\$?\d[\d,]*(?:\.\d+)?%?"
+_OPERATOR = r"(?:times|multiplied by|divided by|plus|minus|equals|is|gives|=|×|\*|\+|÷|/)"
+_CALCULATION = re.compile(rf"{_NUMBER}\s*{_OPERATOR}\s*{_NUMBER}(?:\s*{_OPERATOR}\s*{_NUMBER})+", re.IGNORECASE)
+_SHOWS_MATH = re.compile(r"equation|formula|calculation|=|×|\\times", re.IGNORECASE)
+
+
+def unshown_calculations(storyboard: dict) -> list[str]:
+    """Scenes whose narration works through a calculation the visuals never show."""
+    issues = []
+    for number, scene in enumerate(storyboard.get("scenes", []), 1):
+        if scene.get("equation_shots") or _SHOWS_MATH.search(scene.get("visual_description") or ""):
+            continue
+        if match := _CALCULATION.search(scene.get("narration") or ""):
+            issues.append(
+                f"Scene {number} narrates the calculation '{match[0]}' but never shows it. "
+                "Add equation_shots so viewers see each step as it is spoken."
+            )
+    return issues

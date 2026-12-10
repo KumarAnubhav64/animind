@@ -28,7 +28,7 @@ from app.prompts.director import (
 from app.prompts.producer import FeasibilityReport, PRODUCER_SYSTEM_PROMPT
 from app.prompts.writer import ScriptOutline, WRITER_SYSTEM_PROMPT
 from app.schemas import Storyboard
-from app.schemas.equation import unfinished_shots
+from app.schemas.equation import unfinished_shots, unshown_calculations
 from app.pipeline.events import publish
 from app.workflow.overrides import prompt_override
 
@@ -153,7 +153,10 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     )
     items = align_requirements(report, frozen)
     requirements = [item.requirement for item in items]
-    gaps = revision_issues(items, scenes) + unfinished_shots(state.get("storyboard") or {})
+    board = state.get("storyboard") or {}
+    gaps = revision_issues(items, scenes) + unfinished_shots(board)
+    if state.get("equation_direction"):
+        gaps += unshown_calculations(board)
     covered = sum(is_grounded(item, scenes) for item in items)
     logger.info("coverage: %s/%s topic requirements grounded", covered, len(items))
     if state.get("project_id"):
