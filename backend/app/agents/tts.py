@@ -6,6 +6,7 @@ import wave
 
 from groq import Groq
 
+from app.pipeline.speakable import speakable
 from app.config import Settings, get_settings
 
 KOKORO_MODEL = "kokoro-v1.0.int8.onnx"
@@ -58,6 +59,7 @@ def synthesize_speech(text: str) -> bytes:
     """Synthesize narration to PCM WAV bytes for the shared pacing pipeline."""
     s = get_settings()
     model, voice = speech_model_and_voice(s, s.tts_voice)
+    text = speakable(text)  # audio only: captions keep the original symbols
     if s.tts_provider == "kokoro":
         return _synthesize_kokoro(s.kokoro_model_dir, voice, text)
     with Groq(api_key=s.groq_api_key, timeout=25, max_retries=0) as client:
