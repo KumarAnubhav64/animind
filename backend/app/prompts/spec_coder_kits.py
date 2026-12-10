@@ -5,6 +5,7 @@ from app.pipeline.icons import ICON_NAMES
 
 
 KITS_EXAMPLES = (
+    {"kit": "vector", "slots": {"x": 3, "y": 4}},
     {"kit": "binary_search", "slots": {
         "values": [3, 7, 11, 15, 19, 23, 27, 31, 35], "target": 23,
     }},
@@ -43,6 +44,10 @@ phrases or concrete values in notes and points. The visual brief may contain
 instructions for another renderer. Extract the concepts and ignore its
 coordinates, shapes, and animation commands. Omit unspecified optional keys.
 
+- vector: first choice for explaining a coordinate vector, its direction, or
+  magnitude. Use slots.x and slots.y, integers from -12 to 12 with at least
+  one nonzero component. The kit draws the exact origin-to-tip arrow and
+  computes its length. Preserve the components given in the narration.
 - binary_search: first choice for a worked binary-search example. Use only
   values (a sorted array of 1–15 integers between -9999 and 9999) and target
   (an integer). Preserve the exact given values and target. The renderer

@@ -90,3 +90,16 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | Let the Director select the chapter count inside a configurable limit, eight by default. Give the limit to the Director and Producer and request revision before persisting an over-limit storyboard. | A focused explanation can use one scene and a more involved one can use several. The service no longer drops scenes from the end of an over-limit plan. |
 
 Verification used measured PCM fixtures, a real Manim beat-timing probe, and a live one-scene Kits smoke test. Groq reached its speech quota in the live test, so it exercised the automatically timed caption path. The scene passed the layout and vision gates and completed without a safe-kit fallback. The older voiceover fixtures still verify the voiced timeline independently.
+
+## Vector arrow test
+
+| Decision | Reason |
+|---|---|
+| Add a coordinate-vector kit with two integer components. Draw the Manim arrow from the origin to the exact endpoint with no endpoint buffer. | A coordinate vector needs a reproducible start, direction, and endpoint. Generic positional arrows do not encode those relationships. |
+| Use the same scale on both axes. Reveal the arrow, component triangle, and magnitude in separate beats. | Unequal axis scales distort the angle and the triangle. Separate reveals connect the signed components to the formula for length. |
+| Treat the origin marker touching the arrow as intentional. Verify the rendered start and tip for a diagonal, a negative horizontal component, and a vertical downward vector. | The origin marker belongs on the arrow's tail. Endpoint checks catch a reversed or displaced arrow even when its bounding box looks plausible. |
+| Replay the first accepted render as one 27-second example, with four timed captions and local speech. | The full run repeated the diagram in four chapters, and Groq exhausted its speech quota. The replay keeps one diagram on screen as each cue adds to it. |
+
+Four real Manim probes checked both arrow endpoints and equal axis scaling, including a shallow diagonal and a straight-down vector. The focused test suite passed 13 tests. The live Director chose four scenes and all passed layout. The last scene retained a vision warning after repair because the narration promised specific colors the kit had not been asked to draw. The math evaluator also logged unrecognized kit operations. The replay uses four cues that describe the accepted diagram and decodes with both audio and video.
+
+- [Paced vector example](../../../backend/media/vector-explainer/vector-paced.mp4)
