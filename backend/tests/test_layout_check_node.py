@@ -181,7 +181,9 @@ def test_compiled_layout_check_preserves_selected_candidate(monkeypatch, tmp_pat
     assert result["status"] == "ready"
     if spec_path:
         assert [visit.branch for visit in visits] == ["defects", "gave_up"]
-        assert visits[1].summary == {"blocking": 1, "warnings": 0, "by_check": {"coverage": 1}}
+        # gave_up reports the candidate it keeps (the best earlier spec), not this visit's probe.
+        summary = {k: v for k, v in visits[1].summary.items() if k != "layout_defects"}
+        assert summary == {"blocking": 1, "warnings": 0, "by_check": {"out_of_frame": 1}}
         assert visits[1].artifacts == {"probe": str(tmp_path / "runs/layout-2/probe.json")}
         assert result["spec_json"] == _spec().dump_clean_json()
         assert result["layout_defects"] == [{**result["best_layout_defects"][0], "severity": "warning"}]
@@ -193,3 +195,12 @@ def test_compiled_layout_check_preserves_selected_candidate(monkeypatch, tmp_pat
         assert result["code"] == "first"
         assert result["layout_defects"] == []
         assert "best_layout_score" not in result
+
+
+def test_layout_check_gave_up_summary_reports_selected_candidate(monkeypatch, tmp_path):
+    _stub_probe(monkeypatch, _probe(_panel(x=6)))
+    best, _, _ = _run(tmp_path)
+    _stub_probe(monkeypatch, _probe(_panel(x=6), _panel("other", x=-8)))
+    update, branch, _ = _run(tmp_path, visit=4, state={**best, "audio_duration": 8})
+    assert branch == "gave_up"
+    assert update["blocking"] == 1  # the reverted best candidate's count, not this visit's 2

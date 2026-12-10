@@ -136,3 +136,23 @@ def test_results_aggregates_by_workflow(client):
     z = res[empty.id]
     assert z["projects"] == 0 and z["scenes"] == 0 and z["scene_pass_rate"] == 0
     assert z["mean_takes_per_scene"] == 0 and z["minutes_per_scene"] == 0
+
+
+def _result(client, name):
+    return next(r for r in client.get("/api/results").json() if r["name"] == name)
+
+
+def test_results_legacy_projects_count_under_builtin_default(client):
+    from app.db.repositories import project_repo, workflow_repo
+
+    copy = client.post("/api/workflows", json={"name": "Mine", "duplicate_of": workflow_repo.get_default().id}).json()
+    client.put(f"/api/workflows/{copy['id']}/default")
+    project_repo.create(topic="legacy")  # no workflow_id
+    assert _result(client, "Default")["projects"] == 1
+    assert _result(client, "Mine")["projects"] == 0
+
+
+def test_results_unmeasured_metrics_are_none(client):
+    r = _result(client, "Default")
+    assert r["layout_defects_per_scene"] is None  # Default has no layout check: not measured, not 0
+    assert r["vision_check_fails_per_scene"] == 0.0  # Default does have vision QA

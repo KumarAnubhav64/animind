@@ -137,7 +137,7 @@ def _code_and_relations(scene) -> tuple[str, Relations]:
         except ValueError:
             return code, Relations()
         relations = relations_from_spec(spec)
-        if _has_v2_fields(spec):
+        if _has_v2_fields(spec) or "def _tag(" in code:  # already compiled with tags: probe what rendered
             return code, relations
         return compile_spec(spec, scene.duration_s, mode="v1_tags"), relations
     return code, Relations()

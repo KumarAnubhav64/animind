@@ -82,6 +82,12 @@ class VisionChecksNode(NodeType):
                 best = {}
                 save_warning = f"could not save the visual QA candidate: {exc}"
         update.update(best, qa_failures=failures, qa_issues=[failure["text"] for failure in failures])
+        # Every verdict (pass / fail / uncertain) for the inspector; recorded in the node-run summary only.
+        texts = {item.id: item.text for item in items}
+        update["check_results"] = [
+            {"item_id": r.item_id, "text": texts.get(r.item_id, ""), "verdict": r.verdict, "evidence": r.evidence}
+            for r in verdict.results
+        ]
         update["qa_warning"] = save_warning
         if self.choose_branch(update, params, ctx) == "gave_up":
             best_path = best.get("best_video_path") or state.get("best_video_path")

@@ -130,5 +130,8 @@ def delete_workflow(workflow_id: str):
     row = _get(workflow_id)
     if row.builtin or row.is_default:
         raise HTTPException(409, "Built-in or default workflows cannot be deleted")
-    workflow_repo.delete(workflow_id)
+    try:
+        workflow_repo.delete(workflow_id)
+    except IntegrityError:
+        raise HTTPException(409, "Projects were made with this workflow, so it cannot be deleted") from None
     return Response(status_code=204)

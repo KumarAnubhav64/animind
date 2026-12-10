@@ -54,8 +54,8 @@ class WorkflowResult(BaseModel):
     videos_made: int
     scene_pass_rate: float
     mean_takes_per_scene: float
-    layout_defects_per_scene: float
-    vision_check_fails_per_scene: float
+    layout_defects_per_scene: float | None
+    vision_check_fails_per_scene: float | None
     minutes_per_scene: float
 
 
@@ -134,9 +134,18 @@ def _latest(rows: list[NodeRun]) -> list[NodeRun]:
     return [r for r in rows if r.run_id == last.run_id]
 
 
+def _node_types(wf) -> set[str]:
+    """Node types a workflow contains: a metric for a step it lacks is 'not measured', not 0."""
+    try:
+        return {node.get("type") for node in json.loads(wf.graph_json).get("nodes", [])}
+    except (ValueError, AttributeError):
+        return set()
+
+
 @router.get("/results", response_model=list[WorkflowResult])
 def results():
-    default_id = workflow_repo.get_default().id
+    builtin_default = workflow_repo.get_builtin("Default")
+    default_id = (builtin_default or workflow_repo.get_default()).id  # legacy projects ran the built-in Default
     workflows = workflow_repo.list()
     projects_by_wf: dict[str, list] = defaultdict(list)
     for p in project_repo.list():
@@ -145,6 +154,7 @@ def results():
     for wf in workflows:
         projects = projects_by_wf.get(wf.id, [])
         scenes = passed = renders = fails = 0
+        types = _node_types(wf)
         layout = secs = 0.0
         for p in projects:
             runs_by_scene: dict[str, list[NodeRun]] = defaultdict(list)
@@ -158,7 +168,8 @@ def results():
                 if scene.status == "ready" and not any(r.branch == "gave_up" for r in latest):
                     passed += 1
                 renders += sum(1 for r in latest if r.node_type == "render")
-                fails += sum(1 for r in latest if r.node_type == "vision_checks" and r.branch in ("fail", "gave_up"))
+                fails += sum(1 for r in latest if r.node_type in ("vision_checks", "vision_qa") and r.branch in ("fail", "reject", "gave_up"))
+                types |= {r.node_type for r in latest}
                 checks = [r for r in latest if r.node_type == "layout_check"]
                 if checks:
                     last = max(checks, key=lambda r: (r.started_at, r.id))
@@ -176,8 +187,8 @@ def results():
             videos_made=sum(1 for p in projects if p.status == "ready"),
             scene_pass_rate=per(passed),
             mean_takes_per_scene=per(renders),
-            layout_defects_per_scene=per(layout),
-            vision_check_fails_per_scene=per(fails),
+            layout_defects_per_scene=per(layout) if "layout_check" in types else None,
+            vision_check_fails_per_scene=per(fails) if types & {"vision_checks", "vision_qa"} else None,
             minutes_per_scene=per(secs / 60),
         ))
     return out

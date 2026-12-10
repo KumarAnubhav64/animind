@@ -416,3 +416,10 @@ def test_studio_scope_plain_edge_into_gate_maps_to_end(reg):
                {"topic": "x", "audience_level": "b"})
     assert out["visits"] == {"topic": 1, "writer": 1}
     assert out["branches"] == {"topic": "next", "writer": "next"}
+
+
+def test_summary_keeps_inspector_evidence():
+    from app.workflow.compiler import SUMMARY_KEYS
+
+    for key in ("layout_defects", "qa_failures", "check_results"):
+        assert key in SUMMARY_KEYS

@@ -327,3 +327,14 @@ def test_eval_summary_table(tmp_path, capsys):
     assert cells[3] == "33%" and cells[4] == "67%"
     assert cells[5] == "2.00" and cells[6] == "2.00" and cells[7] == "1.00"
     assert cells[8] == "0.67" and cells[9] == "20.0"
+
+
+def test_offline_probe_stored_code_when_already_tagged(env, monkeypatch):
+    """A Quality v2 scene compiled in v2 mode is probed as rendered, even with v1-only vocabulary."""
+    from app.workflow import evaluate as ev
+
+    calls = []
+    _patch_probe(monkeypatch, calls)
+    env["scenes"] = [{"spec_json": V1_SPEC, "manim_code": "def _tag(m, i, k):\n    return m\nSTORED_TAGGED"}]
+    _run(ev.evaluate(_wf(), ["t"], env["root"] / "o.csv"))
+    assert calls[0]["code"].endswith("STORED_TAGGED")

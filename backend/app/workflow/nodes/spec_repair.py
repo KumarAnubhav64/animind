@@ -69,6 +69,10 @@ class SpecRepairNode(NodeType):
         }
         if trigger == "render":
             update["render_spec_repairs"] = render_repairs + 1
+        if trigger == "vision":
+            # The repaired spec starts a new layout lineage: a later layout gave_up must not
+            # revert to a pre-vision candidate that already failed the vision checks.
+            update.update(best_spec_json=None, best_layout_score=None, best_layout_defects=[])
 
         issues: list[str] = []
         for _ in range(2):

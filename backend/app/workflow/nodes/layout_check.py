@@ -85,6 +85,11 @@ class LayoutCheckNode(NodeType):
             restored = revert_to_best_layout(candidate, state.get("audio_duration"))
             selected_defects = candidate.get("best_layout_defects", serialized) if restored else serialized
             update.update(restored, layout_defects=[{**defect, "severity": "warning"} for defect in selected_defects])
+            selected_blocking = sum(defect.get("severity") == "blocking" for defect in selected_defects)
+            update.update(
+                blocking=selected_blocking, warnings=len(selected_defects) - selected_blocking,
+                by_check=dict(Counter(defect.get("check") for defect in selected_defects)),
+            )
         return update
 
     def choose_branch(self, merged: dict, params: dict, ctx: NodeContext) -> str:

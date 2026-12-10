@@ -121,3 +121,14 @@ def test_validate_endpoint_returns_issues(isolated_storage):
         bad = c.post("/api/workflows/validate", json={"graph": g2})
         assert bad.status_code == 200
         assert "unknown_type" in {i["code"] for i in bad.json()["issues"]}
+
+
+def test_delete_workflow_used_by_project_conflict(isolated_storage):
+    from app.db.repositories import project_repo
+
+    with _client() as c:
+        d = _default(c)
+        copy = c.post("/api/workflows", json={"name": "Mine", "duplicate_of": d["id"]}).json()
+        project_repo.create(topic="t", workflow_id=copy["id"])
+        r = c.delete(f"/api/workflows/{copy['id']}")
+    assert r.status_code == 409

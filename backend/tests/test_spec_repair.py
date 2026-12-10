@@ -160,3 +160,17 @@ def test_schema_failure_retries_with_feedback(monkeypatch, state):
     update, branch = _run(_with_layout_defect(state))
     assert len(calls) == 2 and "changes must be an array" in calls[1][1][1][1]
     assert branch == "recheck" and "detail" not in update
+
+
+def test_vision_repair_clears_best_layout_lineage(monkeypatch, state, tmp_path):
+    """A vision-driven repair must not be thrown away by a later layout gave_up revert."""
+    revised = json.loads(state["spec_json"])
+    revised["beats"][0]["actions"][0]["fill"] = "teal"
+    _stub(monkeypatch, revised)
+    state = {**state, "qa_failures": [{"item_id": "c1", "text": "water is blue", "object_ids": ["water"], "evidence": "grey"}],
+             "best_spec_json": state["spec_json"], "best_layout_score": 0, "best_layout_defects": []}
+    update, branch = _run(state, tmp_path)
+    assert branch == "recheck"
+    assert update["best_spec_json"] is None
+    assert update["best_layout_score"] is None
+    assert update["best_layout_defects"] == []
