@@ -381,7 +381,7 @@ def check_layout(
 
         if probe.tagged:
             for oid in adds:
-                if oid in removed:
+                if oid in removed or oid in relations.kit_ids:
                     continue
                 if not _is_present(by_id.get(oid)):
                     record("coverage", [oid], "blocking",
