@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.pipeline.geometry_probe import ProbeError, probe_scene
-from app.pipeline.layout_checks import Relations, check_layout, layout_score, relations_from_spec
+from app.pipeline.layout_checks import Relations, check_layout, layout_score, occupancy_grid, relations_from_spec
 from app.pipeline.spec_compiler import compile_spec
 from app.schemas.spec import SceneSpecV2
 from app.storage import project_dir, resolve_stored
@@ -32,11 +32,12 @@ COLUMNS = [
     "seconds_by_node", "final_video", "project_status", "error",
     "scene_pass", "produced_video", "layout_checks", "spec_repairs", "vision_check_fails",
     "final_blocking_defects", "final_warnings", "final_layout_score",
+    "safe_kit_visits", "spec_failed", "unlabelled_objects", "occupancy",
 ]
 
 _V2_ONLY_FIELDS = (
     "width", "height", "fill", "fill_opacity", "points", "children", "container",
-    "from_anchor", "to_anchor", "style", "relation",
+    "from_anchor", "to_anchor", "style", "relation", "role",
 )
 
 
@@ -102,8 +103,11 @@ def _scene_metrics(runs: list) -> dict:
         issues = " | ".join(str(i) for i in raw)
     latest = _latest_run_only(runs)
     gave_up = any(r.branch == "gave_up" for r in latest)
+    spec_failed = any(_spec_failed(r) for r in latest)
     return {
         "_gave_up": gave_up,
+        "safe_kit_visits": sum(r.node_type == "safe_kit" for r in latest),
+        "spec_failed": str(spec_failed).lower(),
         "layout_checks": sum(1 for r in latest if r.node_type == "layout_check"),
         "spec_repairs": sum(1 for r in latest if r.node_type == "spec_repair"),
         "vision_check_fails": sum(
@@ -120,10 +124,21 @@ def _scene_metrics(runs: list) -> dict:
     }
 
 
+def _spec_failed(run) -> bool:
+    if run.node_type == "spec_coder_kits":
+        return run.branch == "failed"
+    if run.node_type in {"spec_coder", "spec_coder_v2"}:
+        try:
+            return bool(json.loads(run.summary_json or "{}").get("fell_back"))
+        except (AttributeError, ValueError, TypeError):
+            return False
+    return False
+
+
 def _has_v2_fields(spec: SceneSpecV2) -> bool:
     for beat in spec.beats:
         for a in beat.actions:
-            if a.op == "add_group" or any(getattr(a, f, None) is not None for f in _V2_ONLY_FIELDS):
+            if a.op in {"add_group", "use_kit", "reveal"} or any(getattr(a, f, None) is not None for f in _V2_ONLY_FIELDS):
                 return True
     return False
 
@@ -149,23 +164,32 @@ def _probe_dir(scene) -> Path:
     return base / "eval-probe"
 
 
+_BLANK_LAYOUT = {
+    "final_blocking_defects": "", "final_warnings": "", "final_layout_score": "",
+    "unlabelled_objects": "", "occupancy": "",
+}
+
+
 async def _final_layout(scene) -> tuple[dict, str]:
-    blank = {"final_blocking_defects": "", "final_warnings": "", "final_layout_score": ""}
     if not (scene.manim_code or "").strip() and not scene.spec_json:
-        return blank, ""  # nothing stored to probe
+        return _BLANK_LAYOUT, ""  # nothing stored to probe
     try:
         code, relations = _code_and_relations(scene)
         probe = await probe_scene(code, _probe_dir(scene))
-        defects = check_layout(probe, relations)
+        measured = check_layout(probe, relations, check_unlabelled=True)
+        unlabelled = {d.object_ids[0] for d in measured if d.check == "unlabelled_object"}
+        defects = [d for d in measured if d.check != "unlabelled_object"]
     except ProbeError as exc:
-        return blank, f"scene {scene.idx} probe: {exc}"
+        return _BLANK_LAYOUT, f"scene {scene.idx} probe: {exc}"
     except Exception as exc:  # noqa: BLE001 - one bad scene must not abort the CSV
-        return blank, f"scene {scene.idx} probe: {type(exc).__name__}: {exc}"
+        return _BLANK_LAYOUT, f"scene {scene.idx} probe: {type(exc).__name__}: {exc}"
     blocking = sum(1 for d in defects if d.severity == "blocking")
     return {
         "final_blocking_defects": blocking,
         "final_warnings": len(defects) - blocking,
         "final_layout_score": layout_score(defects),
+        "unlabelled_objects": len(unlabelled),
+        "occupancy": json.dumps(occupancy_grid(probe.snapshots[-1])) if probe.snapshots else "",
     }, ""
 
 
@@ -192,7 +216,7 @@ async def _rows_for_project(topic: str, project_id: str, error: str | None) -> l
         m = _scene_metrics([r for r in runs if r.scene_id == sc.id])
         gave_up = m.pop("_gave_up")
         ready = sc.status == "ready"
-        final = {"final_blocking_defects": "", "final_warnings": "", "final_layout_score": ""}
+        final = _BLANK_LAYOUT
         if ready:
             final, perr = await _final_layout(sc)
             if perr:

@@ -40,6 +40,7 @@ _OUTPUT_TAIL_CHARS = 4000
 class ObjBox(BaseModel):
     id: str
     kind: str | None = None
+    inferred_kind: str | None = None
     x0: float
     y0: float
     x1: float
@@ -81,6 +82,12 @@ import traceback as _probe_traceback
 
 from manim import ManimColor as _ProbeManimColor
 from manim import Scene as _ProbeScene
+from manim import (
+    Arrow as _ProbeArrow, Group as _ProbeGroup, ImageMobject as _ProbeImage,
+    Line as _ProbeLine, MathTex as _ProbeMathTex, Paragraph as _ProbeParagraph,
+    SVGMobject as _ProbeSVG, Tex as _ProbeTex, Text as _ProbeText, VGroup as _ProbeVGroup,
+    VMobject as _ProbeVMobject,
+)
 
 _PROBE_OUT = __PROBE_OUT__
 _probe_snapshots = []
@@ -166,6 +173,18 @@ def _probe_paint(m):
     return fill, fill_op, stroke, stroke_op
 
 
+def _probe_infer_kind(m):
+    if isinstance(m, (_ProbeText, _ProbeParagraph, _ProbeTex, _ProbeMathTex)):
+        return "text"
+    if isinstance(m, (_ProbeSVG, _ProbeImage)):
+        return "asset"
+    if isinstance(m, (_ProbeArrow, _ProbeLine, _ProbeGroup, _ProbeVGroup)):
+        return None
+    if isinstance(m, _ProbeVMobject) and _probe_has_points(m):
+        return "shape"
+    return None
+
+
 def _probe_box(m, obj_id, kind, parent):
     try:
         x0 = _probe_f(m.get_left()[0])
@@ -186,6 +205,7 @@ def _probe_box(m, obj_id, kind, parent):
     return {
         "id": str(obj_id),
         "kind": None if kind is None else str(kind),
+        "inferred_kind": _probe_infer_kind(m) if kind is None else None,
         "x0": x0, "y0": y0, "x1": x1, "y1": y1,
         "fill": fill, "fill_opacity": fill_op,
         "stroke": stroke, "stroke_opacity": stroke_op,

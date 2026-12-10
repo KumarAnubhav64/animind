@@ -326,19 +326,20 @@ def _is_present(o: ObjBox | None) -> bool:
 def _unlabelled(snapshot: Snapshot, relations: Relations):
     objects = [obj for obj in snapshot.objects if obj.visible]
     by_id = {obj.id: obj for obj in objects}
-    texts = [obj for obj in objects if obj.kind in TEXT_KINDS]
+    texts = [obj for obj in objects if (obj.kind or obj.inferred_kind) in TEXT_KINDS]
     labelled = {relations.label_target[obj.id] for obj in texts if obj.id in relations.label_target}
     for obj in objects:
         if obj.id in labelled or obj.id in relations.decor:
             continue
-        if obj.kind not in {"shape", "kit_tile", "asset"}:
+        kind = obj.kind or obj.inferred_kind
+        if kind not in {"shape", "kit_tile", "asset"}:
             continue
-        if obj.kind == "shape" and obj.fill_opacity <= 0:
+        if kind == "shape" and obj.fill_opacity <= 0:
             continue
         # Kit icons share the visible labelled tile. An unrendered label cannot
         # satisfy the check, even if a corresponding action exists in the spec.
         host = by_id.get(relations.label_target.get(obj.id))
-        if obj.kind == "asset" and host and host.kind == "kit_tile" and host.id in labelled:
+        if kind == "asset" and host and host.kind == "kit_tile" and host.id in labelled:
             continue
         if not any(
             obj.x0 <= text.x0 <= text.x1 <= obj.x1 and obj.y0 <= text.y0 <= text.y1 <= obj.y1
@@ -409,3 +410,37 @@ def check_layout(
 def layout_score(defects: list[Defect]) -> int:
     blocking = sum(1 for d in defects if d.severity == "blocking")
     return blocking * 10 + (len(defects) - blocking)
+
+
+def occupancy_grid(snapshot: Snapshot) -> list[float]:
+    """Fraction covered in each of four columns by three rows, top to bottom."""
+    width = (SAFE_X1 - SAFE_X0) / 4
+    height = (SAFE_Y1 - SAFE_Y0) / 3
+    objects = [obj for obj in snapshot.objects if obj.visible and obj.kind not in {"title", "group"}]
+    coverage = []
+    for row in range(3):
+        top = SAFE_Y1 - row * height
+        for column in range(4):
+            left = SAFE_X0 + column * width
+            clipped = [
+                (max(left, obj.x0), min(left + width, obj.x1),
+                 max(top - height, obj.y0), min(top, obj.y1))
+                for obj in objects
+            ]
+            coverage.append(round(_union_area(clipped) / (width * height), 3))
+    return coverage
+
+
+def _union_area(rectangles: list[tuple[float, float, float, float]]) -> float:
+    rects = [rect for rect in rectangles if rect[0] < rect[1] and rect[2] < rect[3]]
+    edges = sorted({x for x0, x1, _, _ in rects for x in (x0, x1)})
+    area = 0.0
+    for start, end in zip(edges, edges[1:]):
+        intervals = sorted((y0, y1) for x0, x1, y0, y1 in rects if x0 <= start and x1 >= end)
+        height = 0.0
+        previous_end = -math.inf
+        for y0, y1 in intervals:
+            height += max(0.0, y1 - max(y0, previous_end))
+            previous_end = max(previous_end, y1)
+        area += (end - start) * height
+    return area

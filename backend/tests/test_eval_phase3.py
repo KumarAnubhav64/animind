@@ -16,6 +16,7 @@ OLD_COLUMNS = [
 NEW_COLUMNS = [
     "scene_pass", "produced_video", "layout_checks", "spec_repairs", "vision_check_fails",
     "final_blocking_defects", "final_warnings", "final_layout_score",
+    "safe_kit_visits", "spec_failed", "unlabelled_objects", "occupancy",
 ]
 
 V1_SPEC = json.dumps({
@@ -102,7 +103,8 @@ def _patch_probe(monkeypatch, calls, defects=()):
         calls.append({"code": code, "work_dir": Path(work_dir)})
         return ProbeResult(snapshots=[], tagged=False)
 
-    def fake_check(probe, relations):
+    def fake_check(probe, relations, *, check_unlabelled):
+        assert check_unlabelled is True
         calls[-1]["relations"] = relations
         return list(defects)
 
@@ -338,3 +340,32 @@ def test_offline_probe_stored_code_when_already_tagged(env, monkeypatch):
     env["scenes"] = [{"spec_json": V1_SPEC, "manim_code": "def _tag(m, i, k):\n    return m\nSTORED_TAGGED"}]
     _run(ev.evaluate(_wf(), ["t"], env["root"] / "o.csv"))
     assert calls[0]["code"].endswith("STORED_TAGGED")
+
+
+def test_evaluation_reports_labels_without_changing_geometric_score(env, monkeypatch):
+    from app.pipeline.geometry_probe import ObjBox, ProbeResult, Snapshot
+    from app.workflow import evaluate as ev
+
+    async def fake_probe(*args, **kwargs):
+        return ProbeResult(tagged=False, snapshots=[Snapshot(beat=0, t=1.0, objects=[
+            ObjBox(id="m0", inferred_kind="shape", x0=-1, x1=1, y0=-1, y1=1, fill_opacity=1),
+        ])])
+
+    monkeypatch.setattr(ev, "probe_scene", fake_probe)
+    env["scenes"] = [{"manim_code": "RAW"}]
+    out = env["root"] / "o.csv"
+    _run(ev.evaluate(_wf(), ["t"], out))
+    _, rows = _read(out)
+    assert rows[0]["unlabelled_objects"] == "1"
+    assert rows[0]["final_blocking_defects"] == "0"
+    assert len(json.loads(rows[0]["occupancy"])) == 12
+
+
+def test_occupancy_grid_counts_union_and_ignores_group_bounds():
+    from app.pipeline.geometry_probe import ObjBox, Snapshot
+    from app.pipeline.layout_checks import SAFE_X0, SAFE_X1, SAFE_Y0, SAFE_Y1, occupancy_grid
+
+    box = ObjBox(id="box", x0=SAFE_X0, x1=SAFE_X1, y0=SAFE_Y0, y1=SAFE_Y1)
+    group = box.model_copy(update={"id": "group", "kind": "group"})
+    assert occupancy_grid(Snapshot(beat=0, t=0, objects=[group])) == [0.0] * 12
+    assert occupancy_grid(Snapshot(beat=0, t=0, objects=[box, box, group])) == [1.0] * 12

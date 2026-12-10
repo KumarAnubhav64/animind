@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+from itertools import combinations
+import json
+import math
 import statistics
 import sys
 
@@ -13,6 +16,7 @@ HEADER = [
     "Workflow", "Topics", "Scenes", "Scene pass rate", "Produced-video rate",
     "Mean renders/scene", "Mean final blocking defects/scene", "Mean final warnings/scene",
     "Mean vision-check fails/scene", "Mean seconds/scene",
+    "Fallback rate", "Mean unlabelled objects/scene", "Layout similarity", "Mean repairs/scene",
 ]
 
 
@@ -36,6 +40,32 @@ def _rate(rows: list[dict], col: str) -> str:
     return f"{sum(1 for r in rows if (r.get(col) or '').lower() == 'true') / len(rows):.0%}"
 
 
+def _fallback_rate(scenes: list[dict]) -> str:
+    flagged = sum(
+        any(value > 0 for column in ("fallback_visits", "safe_kit_visits") for value in _nums([row], column))
+        or (row.get("spec_failed") or "").lower() == "true"
+        for row in scenes
+    )
+    return f"{flagged / len(scenes):.0%}" if scenes else "n/a"
+
+
+def _similarity(scenes: list[dict]) -> str:
+    normalised = []
+    for row in scenes:
+        if (row.get("produced_video") or "").lower() != "true":
+            continue
+        try:
+            vector = [float(value) for value in json.loads(row.get("occupancy") or "[]")]
+        except (TypeError, ValueError):
+            continue
+        if len(vector) != 12 or not all(math.isfinite(value) for value in vector):
+            continue
+        length = math.hypot(*vector)
+        normalised.append([value / length for value in vector] if length else vector)
+    return _mean([sum(a * b for a, b in zip(left, right))
+                  for left, right in combinations(normalised, 2)], ".2f")
+
+
 def summarize(label: str, path: str) -> list[str]:
     with open(path, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
@@ -49,6 +79,8 @@ def summarize(label: str, path: str) -> list[str]:
         _mean(_nums(scenes, "final_warnings"), ".2f"),
         _mean(_nums(scenes, "vision_check_fails"), ".2f"),
         _mean(_nums(scenes, "seconds_total"), ".1f"),
+        _fallback_rate(scenes), _mean(_nums(scenes, "unlabelled_objects"), ".2f"),
+        _similarity(scenes), _mean(_nums(scenes, "spec_repairs"), ".2f"),
     ]
 
 

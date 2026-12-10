@@ -12,6 +12,7 @@ COLUMNS = [
     "seconds_by_node", "final_video", "project_status", "error",
     "scene_pass", "produced_video", "layout_checks", "spec_repairs", "vision_check_fails",
     "final_blocking_defects", "final_warnings", "final_layout_score",
+    "safe_kit_visits", "spec_failed", "unlabelled_objects", "occupancy",
 ]
 
 
