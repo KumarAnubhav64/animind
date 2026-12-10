@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 
 from langchain_core.exceptions import OutputParserException
@@ -7,11 +8,14 @@ from pydantic import ValidationError
 
 from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
+from app.pipeline.kits.registry import kit_slot_path
 from app.pipeline.layout_checks import top_level_ids
 from app.pipeline.spec_compiler import compile_spec
+from app.prompts.spec_coder_kits import SPEC_CODER_KITS_SYSTEM_PROMPT
 from app.prompts.spec_repair import SPEC_REPAIR_SYSTEM_PROMPT, SpecRepair, spec_repair_user_prompt
 from app.schemas.spec import SceneSpecV2
 from app.workflow.nodes._scene_common import MODEL_PARAM, PROMPT_PARAM, code_artifacts, write_run_file
+from app.workflow.nodes.spec_coder_kits import compile_kit_choice
 from app.workflow.overrides import prompt_override
 from app.workflow.registry import register
 from app.workflow.types import NodeContext, NodeType
@@ -62,10 +66,6 @@ class SpecRepairNode(NodeType):
             system += ("\nTo fix a defect on a kit part, edit that kit's slots. "
                        "You may add or remove slot items, and may remove the whole kit only "
                        "if the evidence names its kit id.")
-        human = spec_repair_user_prompt(
-            current, state.get("narration") or "", state.get("visual_description") or "",
-            trigger, evidence,
-        )
         duration = state.get("audio_duration")
         update = {
             "spec_path": True,
@@ -80,6 +80,36 @@ class SpecRepairNode(NodeType):
             # revert to a pre-vision candidate that already failed the vision checks.
             update.update(best_spec_json=None, best_layout_score=None, best_layout_defects=[])
 
+        if state.get("kit_slots_only"):
+            action = next(action for beat in current.beats for action in beat.actions
+                          if action.op == "use_kit")
+            draft = {"kit": action.kit, "slots": action.slots}
+            affected = [
+                path for issue in evidence for child_id in issue.get("object_ids", [])
+                if (path := kit_slot_path(current, child_id)) is not None
+            ]
+            request = (
+                f"Narration: {state.get('narration') or ''}\n"
+                f"Existing diagram: {json.dumps(draft, ensure_ascii=False)}\n"
+                f"{trigger} evidence: {json.dumps(evidence, ensure_ascii=False)[:1800]}\n"
+                f"Affected slots: {', '.join(dict.fromkeys(affected))}\n"
+                "Revise the diagram to address this evidence. Return only kit and slots."
+            )
+            try:
+                revised, code = await compile_kit_choice(
+                    planner_llm(), SPEC_CODER_KITS_SYSTEM_PROMPT, request, state, ctx,
+                )
+            except Exception as error:
+                logger.warning("compact kit repair failed: %s", type(error).__name__)
+                return {**update, "spec_path": False, "detail": "compact kit repair failed"}
+            if revised.dump_clean_json() == spec_json:
+                return {**update, "spec_path": False, "detail": "kit repair repeated the same spec"}
+            return {**update, "spec_json": revised.dump_clean_json(), "code": code}
+
+        human = spec_repair_user_prompt(
+            current, state.get("narration") or "", state.get("visual_description") or "",
+            trigger, evidence,
+        )
         issues: list[str] = []
         for _ in range(2):
             request = human

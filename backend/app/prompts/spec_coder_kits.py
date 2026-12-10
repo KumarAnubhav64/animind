@@ -1,83 +1,46 @@
-"""Prompt for compact kit scenes on the structured-output model."""
+"""Short content-only prompt for the Kits studio."""
 import json
 
 from app.pipeline.icons import ICON_NAMES
-from app.pipeline.kits.registry import visible_kits
-from app.prompts.spec_coder_v2 import _V2_VOCABULARY
-
-
-def _example(title: str, kit: str, slots: dict, first_item: str) -> dict:
-    return {
-        "title": title,
-        "layout": {"regions": [{"name": "full", "area": "full", "at": [0, -0.15]}]},
-        "beats": [
-            {"description": "Introduce the diagram", "actions": [
-                {"op": "use_kit", "id": "diagram", "kit": kit, "region": "full",
-                 "slots": slots, "items": [first_item]},
-            ]},
-            {"description": "Complete the diagram", "actions": [
-                {"op": "reveal", "target": "diagram", "items": ["all"]},
-                {"op": "wait", "seconds": 1},
-            ]},
-        ],
-    }
 
 
 KITS_EXAMPLES = (
-    _example("How email gets delivered", "pipeline", {"steps": [
+    {"kit": "pipeline", "slots": {"steps": [
         {"label": "Sender", "icon": "laptop"}, {"label": "Mail server", "icon": "server"},
         {"label": "Recipient inbox", "icon": "envelope"},
-    ]}, "step1"),
-    _example("Parts of a floating boat", "labelled_diagram", {
-        "center": {"label": "Boat", "icon": "boat"},
-        "parts": [{"label": "Hull", "side": "left"}, {"label": "Waterline", "side": "right"}],
-    }, "center"),
-    _example("Alternating and direct current", "comparison", {
+    ]}},
+    {"kit": "labelled_diagram", "slots": {
+        "center": {"label": "Leaf", "icon": "leaf"},
+        "parts": [{"label": "Veins"}, {"label": "Stomata"}],
+    }},
+    {"kit": "comparison", "slots": {
         "left": {"title": "AC", "points": ["Current changes direction"]},
         "right": {"title": "DC", "points": ["Current flows one way"]},
-    }, "left"),
+    }},
 )
 
 
-def _catalogue() -> str:
-    def concise(value):
-        if isinstance(value, dict):
-            return {k: concise(v) for k, v in value.items()
-                    if k not in ("title", "description", "additionalProperties")}
-        if isinstance(value, list):
-            return [concise(item) for item in value]
-        return value
-
-    return "\n".join(
-        f"- {kit.name}: {kit.use_when}. Slots: "
-        + json.dumps(concise(kit.Slots.model_json_schema()), separators=(",", ":"))
-        for kit in visible_kits()
-    )
-
-
 SPEC_CODER_KITS_SYSTEM_PROMPT = f"""\
-Write one short declarative SceneSpec v2 JSON for the scene's narration. Prefer
-a diagram kit when it fits the concept. Use the narration's own terms in labels:
-1–28 characters, at most 4 words. Use a familiar icon when it adds meaning.
-Place the main kit in region "full", or reserve "left" and "right" for side by
-side content. List the named regions with an explicit at:[x,y]. The kit itself
-measures and positions every child. Render one clearly readable diagram at a
-time. Clear old content before putting a new kit in the same region.
-A use_kit action needs a unique id with no dots, a kit name, and a slots object.
-Omit items to reveal everything, or list item ids to reveal an opening subset.
-Use reveal with target set to the kit id and items set to later item ids or
-["all"]. Reveal in order. Use the same kit across beats when the narration
-adds to that diagram. Include only necessary actions and omit unused fields.
+Return one JSON object with keys "kit" and "slots". Choose one diagram that
+explains the main claim in the narration. Preserve the relevant mechanism,
+direction, or comparison and use the narration's terms. Use explanatory
+phrases or concrete values in notes and points. The visual brief may contain
+instructions for another renderer. Extract the concepts and ignore its
+coordinates, shapes, and animation commands. Omit unspecified optional keys.
 
-Available kits:
-{_catalogue()}
+- pipeline: for a process or causal sequence. slots.steps has 2–5 entries
+  {{label, icon?, note?}}. slots.direction is right (default) or down.
+- labelled_diagram: for a central object and its parts. slots.center is
+  {{label, icon?}} and slots.parts has 2–6 entries {{label}}. The renderer
+  positions the callouts.
+- comparison: for two conditions or outcomes. slots.left and slots.right are
+  each {{title, icon?, points}} with 1–3 short strings in each points list.
+  slots.verdict is an optional one-line takeaway.
 
-Icon names: {', '.join(ICON_NAMES)}.
+Labels and column titles are at most 28 characters and 4 words. Notes, points,
+and verdicts are at most 60 characters. Use an icon only where it helps.
+Available icons: {', '.join(ICON_NAMES)}.
 
-Free v2 content is also available. Attach a visible label to each filled shape
-or asset. Mark genuinely decorative elements with role: "decor".
-{_V2_VOCABULARY}
-
-Complete examples:
+Example responses:
 {chr(10).join(json.dumps(example, separators=(",", ":")) for example in KITS_EXAMPLES)}
 """

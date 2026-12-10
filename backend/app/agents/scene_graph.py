@@ -309,10 +309,6 @@ async def generate_spec_with(
     schema: type[SceneSpec],
     system_prompt: str,
     mode: Literal["v1", "v2"],
-    *,
-    prompt_key: str | None = None,
-    agent_label: str | None = None,
-    allow_raw_fallback: bool = True,
 ) -> dict[str, Any]:
     """Generate, validate and compile a spec for the selected vocabulary."""
     from app.pipeline.spec_compiler import compile_spec, derive_layout
@@ -323,8 +319,8 @@ async def generate_spec_with(
 
     scene_id = state["scene_id"]
     project_id = state["project_id"]
-    agent_label = agent_label or ("SpecCoder v2" if mode == "v2" else "SpecCoder")
-    prompt_key = prompt_key or ("spec_coder_v2" if mode == "v2" else "spec_coder")
+    agent_label = "SpecCoder v2" if mode == "v2" else "SpecCoder"
+    prompt_key = "spec_coder_v2" if mode == "v2" else "spec_coder"
     output_keys = '"title", "layout", and "beats"' if mode == "v2" else '"title" and "beats"'
 
     async def _progress(message: str):
@@ -392,8 +388,6 @@ async def generate_spec_with(
                     f"Spec had {len(spec_issues)} issue(s) (attempt {spec_attempt + 1}/{max_spec_retries + 1}); retrying with corrections."
                 )
         if spec_issues:
-            if not allow_raw_fallback:
-                raise ValueError("; ".join(spec_issues))
             logger.warning(
                 "scene %s: spec still has %s issues after %s retries — proceeding anyway",
                 scene_id, len(spec_issues), max_spec_retries,
@@ -443,11 +437,6 @@ async def generate_spec_with(
             },
         )
     except Exception as e:  # noqa: BLE001
-        if not allow_raw_fallback:
-            logger.warning("scene %s: kit spec generation failed (%s)", scene_id, e)
-            await _progress("Kit spec failed; routing to the deterministic fallback.")
-            return {"spec_failed": True, "spec_json": None, "code": None,
-                    "fell_back": False, "spec_error": str(e)}
         logger.warning("scene %s: spec generation failed (%s) — using raw codegen", scene_id, e)
         await _progress("Spec path failed; falling back to raw LLM code generation.")
         result = await generate_code(state)

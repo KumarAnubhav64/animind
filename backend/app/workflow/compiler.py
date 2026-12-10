@@ -59,6 +59,7 @@ class SceneRunState(SceneState, total=False):
     render_spec_repairs: int
     repair_trigger: str | None
     spec_failed: bool
+    kit_slots_only: bool
     safe_kit: bool
     safe_kit_exhausted: bool
 

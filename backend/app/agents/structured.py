@@ -64,7 +64,8 @@ def _append_remediation(messages: list[tuple[str, str]]) -> list[tuple[str, str]
 
 
 async def structured_call(
-    model, messages, schema, attempts: int = 4, project_id: str | None = None
+    model, messages, schema, attempts: int = 4, project_id: str | None = None,
+    *, method: str = "json_schema",
 ):
     """Invoke with_structured_output with retries (json_schema method; Groq's
     tool-call method fails on nested schemas, and long generations occasionally
@@ -93,7 +94,12 @@ async def structured_call(
 
     settings = get_settings()
     max_tokens = _llm_max_tokens(model)
-    schema_tokens = _estimate_tokens(json.dumps(getattr(schema, "model_json_schema", dict)()))
+    # JSON mode asks the provider for an object and validates the result
+    # locally. No response schema is transmitted in that mode.
+    schema_tokens = (
+        0 if method == "json_mode"
+        else _estimate_tokens(json.dumps(getattr(schema, "model_json_schema", dict)()))
+    )
     fitted = _fit_to_budget(messages, max_tokens, extra_input_tokens=schema_tokens)
     full_ceiling = _GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - max_tokens - schema_tokens
 
@@ -112,8 +118,8 @@ async def structured_call(
             project_id=project_id, note=note,
         )
 
-    async def _try(client, *, method: str = "json_schema", note: str | None = None):
-        result = await client.with_structured_output(schema, method=method).ainvoke(fitted)
+    async def _try(client, *, output_method: str = method, note: str | None = None):
+        result = await client.with_structured_output(schema, method=output_method).ainvoke(fitted)
         _record(result, note=note)
         return result
 
@@ -153,7 +159,7 @@ async def structured_call(
                     # Function-calling is the most portable structured-output
                     # mechanism across the models an OpenAI-compatible router
                     # may expose.
-                    return await _try(router, method="function_calling", note="tpd-router")
+                    return await _try(router, output_method="function_calling", note="tpd-router")
                 except Exception as router_error:  # noqa: BLE001
                     last_err = router_error
                     logger.warning("AgentRouter last resort also failed: %s", router_error)

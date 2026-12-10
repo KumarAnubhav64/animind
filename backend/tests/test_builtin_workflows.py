@@ -14,7 +14,7 @@ from app.prompts.spec_repair import SpecRepair
 from app.schemas.spec import SceneSpecV2
 from app.workflow import evaluate, store
 from app.workflow.compiler import RunContext, compile_scope
-from app.workflow.nodes import layout_check, spec_repair
+from app.workflow.nodes import layout_check, spec_coder_kits, spec_repair
 from app.workflow.types import Workflow
 from app.workflow.validator import validate_workflow
 
@@ -133,6 +133,10 @@ def _stub_scene_io(monkeypatch, tmp_path, *, layout_blocks=False, vision_fails=F
         assert (schema, mode) == (SceneSpecV2, "v2")
         return {"spec_json": spec.dump_clean_json(), "code": compile_spec(spec, 8.0, mode=mode)}
 
+    async def generate_kits(self, state, params, ctx):
+        update = await scene_graph.generate_spec_with(state, SceneSpecV2, "", "v2")
+        return {**update, "spec_mode": "v2", "spec_path": not update.get("spec_failed")}
+
     async def mathcheck(state):
         return {}
 
@@ -195,6 +199,7 @@ def _stub_scene_io(monkeypatch, tmp_path, *, layout_blocks=False, vision_fails=F
         "generate_code": codegen, "fix_code": fix_code,
     }.items():
         monkeypatch.setattr(scene_graph, name, stub)
+    monkeypatch.setattr(spec_coder_kits.SpecCoderKitsNode, "run", generate_kits)
     monkeypatch.setattr(layout_check, "probe_scene", probe_scene)
     monkeypatch.setattr(spec_repair, "planner_llm", lambda: None)
     monkeypatch.setattr(spec_repair, "structured_call", repair_call)
