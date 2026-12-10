@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # this many per process wait their turn instead of failing with 429.
     llm_max_concurrency: int = 1
     llm_max_retries: int = 10
+    # JSON list of fallback gateways tried in order when the primary's quota runs out:
+    # [{"name", "base_url", "api_key", "model", "vision_model"?}]
+    llm_fallbacks: str = ""
 
     planner_model: str = "openai/gpt-oss-120b"  # only model that handles nested json_schema reliably
     coder_model: str = "openai/gpt-oss-120b"  # strongest codegen

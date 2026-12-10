@@ -109,6 +109,7 @@ def _vision_llm():
         from app.agents.llm import gated_chat_openai
 
         return gated_chat_openai(
+            role="vision",
             model=settings.vision_model,
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,
@@ -149,6 +150,7 @@ def _vision_llm_fallback():
         from app.agents.llm import gated_chat_openai
 
         return gated_chat_openai(
+            role="vision",
             model=model,
             api_key=settings.llm_api_key,
             base_url=settings.llm_base_url,

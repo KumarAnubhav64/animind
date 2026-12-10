@@ -3,6 +3,8 @@ import time
 import random
 import asyncio
 import itertools
+import logging
+import json
 import threading
 import weakref
 
@@ -15,6 +17,7 @@ from langchain_openai import ChatOpenAI
 from app.config import get_settings
 
 T = TypeVar("T")
+logger = logging.getLogger("animind.llm")
 
 # Optional LangSmith tracing: if enabled in config AND an API key is present,
 # turn tracing on before any langchain call happens. No key -> no tracing.
@@ -100,21 +103,104 @@ def _sync_gate() -> threading.BoundedSemaphore:
         return _SYNC_GATE
 
 
+_QUOTA_MARKERS = ("insufficient_quota", "used up", "daily", "per day", "quota", "credits",
+                  "no active plan", "wallet balance", "free-tier allowance", "free tier")
+_DEAD_PROVIDERS: dict[str, float] = {}
+_QUOTA_COOLDOWN_SECONDS = 3600.0
+_TRANSIENT_ATTEMPTS = 8
+
+
+def _status(error: Exception) -> int | None:
+    return getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+
+
+def _quota_exhausted(error: Exception) -> bool:
+    """The provider will refuse until its quota resets: move to the next one."""
+    status, text = _status(error), str(error).lower()
+    return status == 402 or (status in (403, 429) and any(marker in text for marker in _QUOTA_MARKERS))
+
+
+def _transient(error: Exception) -> bool:
+    status = _status(error)
+    if status is None:
+        return "timeout" in type(error).__name__.lower() or "connection" in type(error).__name__.lower()
+    return status in (408, 409, 429, 500, 502, 503, 504)
+
+
+def _provider_alive(base_url: str) -> bool:
+    until = _DEAD_PROVIDERS.get(base_url)
+    return until is None or until <= time.monotonic()
+
+
+def _llm_fallbacks() -> list[dict]:
+    raw = getattr(get_settings(), "llm_fallbacks", "") or ""
+    try:
+        entries = json.loads(raw) if raw.strip() else []
+    except ValueError:
+        logger.warning("ANIMIND_LLM_FALLBACKS is not valid JSON; ignoring it")
+        return []
+    return [entry for entry in entries if entry.get("base_url") and entry.get("api_key")]
+
+
 class GatedChatOpenAI(ChatOpenAI):
-    """ChatOpenAI whose requests queue behind a process-wide limit, so a free
-    gateway's in-flight cap makes calls wait instead of failing."""
+    """ChatOpenAI for free gateways: requests queue behind a process-wide limit,
+    transient errors (including 'too many requests in flight') back off and
+    retry, and an exhausted daily quota fails over to the next configured
+    provider instead of reaching the user."""
+
+    role: str = "text"
+
+    def _fallback_client(self, entry: dict) -> "ChatOpenAI | None":
+        model = entry.get("vision_model") if self.role == "vision" else entry.get("model")
+        if not model:
+            return None
+        key = (entry["base_url"], model, self.temperature, self.max_tokens)
+        client = _FALLBACK_CLIENTS.get(key)
+        if client is None:
+            client = _FALLBACK_CLIENTS[key] = ChatOpenAI(
+                model=model, api_key=entry["api_key"], base_url=entry["base_url"],
+                temperature=self.temperature, max_tokens=self.max_tokens, timeout=self.request_timeout,
+                max_retries=1, default_headers={"User-Agent": "animind/1.0"},
+            )
+        return client
+
+    def _chain(self):
+        yield str(self.openai_api_base), self
+        for entry in _llm_fallbacks():
+            client = self._fallback_client(entry)
+            if client is not None and entry["base_url"] != str(self.openai_api_base):
+                yield entry["base_url"], client
 
     async def _agenerate(self, *args, **kw):
-        async with _async_gate():
-            return await super()._agenerate(*args, **kw)
+        last_error: Exception | None = None
+        for base_url, client in self._chain():
+            if not _provider_alive(base_url):
+                continue
+            for attempt in range(_TRANSIENT_ATTEMPTS):
+                try:
+                    async with _async_gate():
+                        return await ChatOpenAI._agenerate(client, *args, **kw)
+                except Exception as error:  # noqa: BLE001
+                    last_error = error
+                    if _quota_exhausted(error):
+                        _DEAD_PROVIDERS[base_url] = time.monotonic() + _QUOTA_COOLDOWN_SECONDS
+                        logger.warning("LLM provider %s quota exhausted; failing over: %s", base_url, str(error)[:160])
+                        break
+                    if not _transient(error) or attempt == _TRANSIENT_ATTEMPTS - 1:
+                        raise
+                    await asyncio.sleep(min(30.0, 2.0 * 2 ** attempt) + random.uniform(0, 1))
+        raise last_error or RuntimeError("No LLM provider is available; every configured quota is used up")
 
     def _generate(self, *args, **kw):
         with _sync_gate():
-            return super()._generate(*args, **kw)
+            return super()._generate(*args, **kw)  # sync path: no failover (unused by the pipeline)
+
+
+_FALLBACK_CLIENTS: dict[tuple, ChatOpenAI] = {}
 
 
 def gated_chat_openai(**kwargs) -> GatedChatOpenAI:
-    kwargs.setdefault("max_retries", getattr(get_settings(), "llm_max_retries", 10))
+    kwargs.setdefault("max_retries", 2)  # GatedChatOpenAI retries transient errors itself
     return GatedChatOpenAI(**kwargs)
 
 
