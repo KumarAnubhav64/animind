@@ -88,7 +88,7 @@ class SpecCompilerV2(SpecCompiler):
     def _op_table(self) -> dict:
         ops = super()._op_table()
         ops["add_group"] = self.op_add_group
-        ops.update(use_kit=self.op_use_kit, reveal=self.op_reveal)
+        ops.update(use_kit=self.op_use_kit, reveal=self.op_reveal, focus=self.op_focus)
         return ops
 
     def _prelude(self) -> str:
@@ -245,6 +245,32 @@ class SpecCompilerV2(SpecCompiler):
         self.emit(f"self.play({', '.join(anims)}, run_time={duration:g})", duration)
         self.emit(f"self.remove({equation}, {caption})")
         self.emit(f"self.add({group}.add({equation}, {caption}))")
+
+    def op_focus(self, a: SpecActionV2):
+        """Camera focus on a revealed kit item (``kit.item``) or a known object;
+        ``all`` returns to the full frame. Framing comes from measured bounds."""
+        seconds = min(max(a.seconds or 1.2, 0.4), 3.0)
+        frame = "self.camera.frame"
+        if (a.target or "all") == "all":
+            if not self.uses_motion_camera:
+                return
+            self.emit(f"self.play({frame}.animate.set_width(config.frame_width).move_to(ORIGIN), "
+                      f"run_time={seconds:g})", seconds)
+            return
+        members = []
+        kit_id, _, item = a.target.rpartition(".")
+        if kit_id in self.kit_reveals and item in self.kit_reveals[kit_id][1]:
+            members = [_var(child) for child in self.kit_reveals[kit_id][0].item_children[item]]
+        elif a.target in self.known:
+            members = [_var(a.target)]
+        if not members:
+            return
+        self.uses_motion_camera = True
+        focus = f"VGroup({', '.join(members)})"
+        width = (f"min(config.frame_width, max(4.5, {focus}.width * 2.2, "
+                 f"{focus}.height * 2.2 * config.frame_width / config.frame_height))")
+        self.emit(f"self.play({frame}.animate.set_width({width}).move_to({focus}.get_center()), "
+                  f"run_time={seconds:g})", seconds)
 
     def op_reveal(self, a: SpecActionV2):
         self._reveal_kit(a.target, a.items)

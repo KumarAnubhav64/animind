@@ -409,6 +409,16 @@ def check_layout(
 
         if snap.camera_frame:
             left, bottom, right, top = snap.camera_frame
+            if right - left < 13.5:  # zoomed in: no label may be left half-visible
+                for obj in snap.objects:
+                    if obj.kind not in {"equation", "text"} or not obj.visible or obj.id in adds:
+                        continue
+                    overlaps = obj.x1 > left and obj.x0 < right and obj.y1 > bottom and obj.y0 < top
+                    inside = obj.x0 >= left and obj.y0 >= bottom and obj.x1 <= right and obj.y1 <= top
+                    if overlaps and not inside:
+                        record("camera_framing", [obj.id], "blocking",
+                               f"{obj.id} is half cut off by the zoomed camera in beat {beat}",
+                               None, beat, 0.0)
             for oid in adds:
                 obj = by_id.get(oid)
                 if obj is None or obj.kind not in {"equation", "text"} or not obj.visible:

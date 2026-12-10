@@ -27,7 +27,7 @@ logger = logging.getLogger("animind.math")
 KNOWN_OPS = {
     "set_title", "add_text", "add_equation", "add_shape", "add_asset", "add_axes",
     "add_bars", "add_curve", "label", "connect", "animate", "transform", "move",
-    "rotate", "pulse", "remove", "clear", "wait", "use_kit", "reveal",
+    "rotate", "pulse", "remove", "clear", "wait", "use_kit", "reveal", "focus",
 }
 COLORS = {
     "blue", "red", "green", "yellow", "teal", "purple", "orange",

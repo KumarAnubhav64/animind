@@ -76,6 +76,13 @@ coordinates, shapes, and animation commands. Omit unspecified optional keys.
   each {{title, icon?, points}} with 1–3 short strings in each points list.
   slots.verdict is an optional one-line takeaway.
 
+Optional "focus": a list of at most 2 kit items to zoom in on as they appear,
+for a small detail the narration dwells on (one force, one plot mark, one step).
+The camera returns to the full view before the next item appears. Item names:
+force_diagram body, force1..force4 (in slots order); plot axes, curve1, curve2,
+mark1..mark3; pipeline step1..step5; labelled_diagram center, part1..part6;
+comparison left, right. Omit focus when the whole diagram matters equally.
+
 Labels and column titles are at most 28 characters and 4 words. Notes, points,
 and verdicts are at most 60 characters. Use an icon only where it helps.
 Available icons: {', '.join(ICON_NAMES)}.

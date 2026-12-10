@@ -1,7 +1,7 @@
 """Turn a model's compact diagram choice into a complete scene spec."""
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.pipeline.icons import resolve_icon
 from app.schemas.spec import SceneSpecV2, SpecActionV2, SpecBeatV2
@@ -14,6 +14,7 @@ class KitDraft(BaseModel):
     kit: str
     slots: dict[str, Any]
     cue_order: list[int] | None = None
+    focus: list[str] | None = Field(default=None, max_length=2)  # kit items to zoom on as they appear
 
     def to_spec(self, title: str, duration: float | None) -> SceneSpecV2:
         kit = get_kit(self.kit)
@@ -40,6 +41,12 @@ class KitDraft(BaseModel):
             reveal_total = sum(cue.reveal_seconds for cue in outline.cues.values())
             natural_hold = sum(cue.hold_seconds for cue in outline.cues.values())
             hold_scale = max(0.0, min(1.0, (duration - 2 - reveal_total) / natural_hold))
+        if outline.equation_cameras:
+            focus = set()  # equation kits already move the camera per shot
+        else:
+            focus = {item for item in (self.focus or []) if item in outline.items}
+            if unknown := set(self.focus or []) - set(outline.items):
+                raise ValueError(f"focus items must be kit items, got {sorted(unknown)}; items are {outline.items}")
         beats = []
         for index, item in enumerate(outline.items):
             action = (
@@ -49,6 +56,11 @@ class KitDraft(BaseModel):
                 else SpecActionV2(op="reveal", target=diagram_id, items=[item])
             )
             actions = [action]
+            zoomed_before = index > 0 and outline.items[index - 1] in focus
+            if zoomed_before:
+                actions.insert(0, SpecActionV2(op="focus", target="all", seconds=0.8))
+            if item in focus:
+                actions.append(SpecActionV2(op="focus", target=f"{diagram_id}.{item}"))
             cue = outline.cues.get(item)
             hold = cue.hold_seconds * hold_scale if cue else pause
             if hold >= 0.2 and (cue or index < len(outline.items) - 1):

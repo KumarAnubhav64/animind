@@ -218,7 +218,7 @@ class SceneSpec(BaseModel):
 # models above are untouched so the baseline `spec_coder` never sees these
 # fields; `compile_spec(spec, mode="v2")` is the only consumer.
 
-_V2_OPS = _V1_OPS + ("add_group", "use_kit", "reveal")
+_V2_OPS = _V1_OPS + ("add_group", "use_kit", "reveal", "focus")
 V1_SHAPES = (
     "circle", "square", "dot", "triangle", "diamond", "ring", "arrow",
     "sphere", "cube", "cylinder", "cone", "torus",
