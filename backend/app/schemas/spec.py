@@ -4,7 +4,9 @@ construction."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Area keys the compiler resolves natively; a custom region name containing
 # one of these as a substring still lands in that area's anchor box.
@@ -179,7 +181,7 @@ class SceneSpec(BaseModel):
             for bi, beat in enumerate(self.beats):
                 for ai, action in enumerate(beat.actions):
                     ref = (action.region or "").strip().lower()
-                    if not ref or ref in named or ref in _AREA_KEYWORDS:
+                    if not ref or ref in named or ref in _AREA_KEYWORDS or (action.op == "use_kit" and ref == "full"):
                         continue
                     if any(k in ref for k in _AREA_KEYWORDS):
                         continue
@@ -211,7 +213,7 @@ class SceneSpec(BaseModel):
 # models above are untouched so the baseline `spec_coder` never sees these
 # fields; `compile_spec(spec, mode="v2")` is the only consumer.
 
-_V2_OPS = _V1_OPS + ("add_group",)
+_V2_OPS = _V1_OPS + ("add_group", "use_kit", "reveal")
 V1_SHAPES = (
     "circle", "square", "dot", "triangle", "diamond", "ring", "arrow",
     "sphere", "cube", "cylinder", "cone", "torus",
@@ -224,6 +226,10 @@ LABEL_RELATIONS = ("inside", "above", "below", "left", "right")
 
 
 class SpecActionV2(SpecAction):
+    kit: str | None = None
+    slots: dict[str, Any] | None = None
+    items: list[str] | None = None
+    role: str | None = None
     width: float | None = None  # frame units (rect; optional size for other shapes/text/axes/bars)
     height: float | None = None
     fill: str | None = None  # palette color
@@ -235,6 +241,11 @@ class SpecActionV2(SpecAction):
     to_anchor: str | None = None
     style: str | None = None  # connect: arrow|line|double
     relation: str | None = None  # label: inside|above|below|left|right
+
+    @field_validator("items", mode="before")
+    @classmethod
+    def _normalize_items(cls, value: Any) -> Any:
+        return ["all"] if value == "all" else value
 
 
 class SpecBeatV2(SpecBeat):
@@ -256,14 +267,43 @@ class SceneSpecV2(SceneSpec):
         # (animate, remove, add_group) may reference them.
         if action.op in ("label", "connect") and action.id:
             return {action.id}
+        if action.op == "use_kit" and action.id:
+            from app.pipeline.kits.registry import kit_outline
+
+            outline = kit_outline(action)
+            return {action.id, *(child.id for child in outline.children)} if outline else {action.id}
         return set()
 
     def validate_ids(self) -> list[str]:
+        from app.pipeline.kits.registry import kit_outline, parse_slots
+
         issues = super().validate_ids()
+        kits: dict[str, set[str]] = {}
         defined: set[str] = set()
         for bi, beat in enumerate(self.beats):
             for ai, a in enumerate(beat.actions):
                 where = f"beat {bi + 1} action {ai + 1}"
+                if a.op == "use_kit":
+                    if not a.id or "." in a.id:
+                        issues.append(f"{where}: use_kit needs an id without a dot")
+                    parsed = parse_slots(a)
+                    if isinstance(parsed, list):
+                        issues.extend(f"{where}: {issue}" for issue in parsed)
+                    outline = kit_outline(a)
+                    if outline and a.id:
+                        if self._extra_defined_ids(a) & defined:
+                            issues.append(f"{where}: kit {a.id!r} reuses a defined id")
+                        kits[a.id] = set(outline.items)
+                if a.op in ("reveal", "use_kit"):
+                    kit_id = a.target if a.op == "reveal" else a.id
+                    if a.op == "reveal" and kit_id not in kits:
+                        issues.append(f"{where}: reveal target {kit_id!r} must be a kit defined earlier")
+                    elif kit_id in kits:
+                        unknown = set(a.items or ()) - kits[kit_id] - {"all"}
+                        if unknown:
+                            issues.append(f"{where}: unknown kit items: {', '.join(sorted(unknown))}")
+                if a.op == "label" and a.target and "." in a.target and a.target not in defined:
+                    issues.append(f"{where}: label target {a.target!r} is not defined earlier")
                 if a.op == "add_shape":
                     issues.extend(self._shape_issues(where, a))
                 if a.op == "add_group":
