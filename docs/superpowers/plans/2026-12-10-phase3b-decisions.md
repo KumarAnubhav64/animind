@@ -2,6 +2,8 @@
 
 The approved design records D1–D21. This log records the choices made while implementing it.
 
+Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../results/phase3b-gate.md). Tasks 12 and 13 are pending.
+
 | Task | Decision | Reason |
 |---|---|---|
 | 1 | Pin Tabler Icons 3.56.0 and keep all 41 planned concepts, with router as the canonical name for network. Use the upstream outline SVGs and license unmodified. | The release was available on npm. A local catalogue makes render inputs reproducible and keeps network access out of production. |
@@ -28,3 +30,7 @@ The approved design records D1–D21. This log records the choices made while im
 | 10 | Count distinct unlabelled IDs per scene and exclude that count from the historical geometric defect score. Infer labels and shapes for untagged top-level Manim objects in a separate probe field. | All studios can report unlabelled visuals without changing how earlier evaluation columns are calculated. Raw code with shapes inside groups has less reliable attribution. |
 | 10 | Compute union coverage in each grid cell so nested labels and icons count once. Exclude title and group wrapper boxes, and calculate cosine similarity only on measured ready scenes. | The metric describes occupied canvas area and does not double-count a tile or compare missing measurements. |
 | 10 | Record spec-coder fallback explicitly in node summaries, keeping earlier CSV columns intact. | An internal spec-to-raw fallback could previously bypass the standalone fallback node and go uncounted. |
+| 11 | Run Kits and Quality v2 sequentially with the same topics, using a dedicated database and media directory. Leave the dev server running and verify status through `/api/projects`. | The plan's example runs endpoint is absent. Isolating storage keeps the evaluation from changing the user's projects or racing the server's run reconciliation. |
+| 11 | Finish the scheduled baseline after Kits exceeded the fallback cap. Keep local Manim smoke frames alongside live artifacts and identify their origin in the report. | The baseline records what the provider could complete on the same settings. Diagnostic renders remain usable when a storyboard is blocked. |
+| 11 | Apply the gate when the boat exceeds one fallback scene and fails to stitch. Leave Wave 2 and the full evaluation pending. | The approved gate requires both complete videos and limits safe fallback by topic. Additional kit types would not change these observed results. |
+| 11 | Keep the raw CSVs, provider logs, database, and frames in the ignored evaluation media directory. Commit the aggregate findings and links. | The CSV error field can contain detailed provider metadata. Local artifacts preserve the evidence without adding provider diagnostics or generated media to Git. |
