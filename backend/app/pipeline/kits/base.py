@@ -44,6 +44,7 @@ class KitOutline:
     items: list[str] = field(default_factory=list)
     item_children: dict[str, list[str]] = field(default_factory=dict)
     checks: list[tuple[str, list[str]]] = field(default_factory=list)
+    overlap_pairs: list[tuple[str, str]] = field(default_factory=list)
 
     def select_items(self, requested: list[str] | str | None) -> list[str]:
         if requested is None or requested == "all" or "all" in requested:

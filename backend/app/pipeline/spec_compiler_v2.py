@@ -201,7 +201,7 @@ class SpecCompilerV2(SpecCompiler):
                     if kinds[child.rsplit(".", 1)[0]] == "kit_tile":
                         continue  # The tile animates its own label and icon.
                 var = _var(child)
-                anims.append(f"{'Create' if kind == 'connector' else 'FadeIn'}({var})")
+                anims.append(f"{'Create' if kind in {'connector', 'curve'} else 'FadeIn'}({var})")
                 roots.append(var)
             group = _var(kit_id)
             self.emit(f"self.play({', '.join(anims)}, run_time=0.8)", 0.8)

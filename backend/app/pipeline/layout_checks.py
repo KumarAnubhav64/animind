@@ -39,6 +39,7 @@ class Relations(BaseModel):
     beat_removes: dict[int, list[str]] = Field(default_factory=dict)
     decor: set[str] = Field(default_factory=set)
     kit_ids: set[str] = Field(default_factory=set)
+    overlap_pairs: list[tuple[str, str]] = Field(default_factory=list)
 
 
 class Defect(BaseModel):
@@ -74,6 +75,7 @@ def relations_from_spec(spec: SceneSpec) -> Relations:
                     rel.kit_ids.add(kit_id)
                     rel.label_target.update(outline.label_target)
                     rel.connector_ends.update(outline.connector_ends)
+                    rel.overlap_pairs.extend(outline.overlap_pairs)
                     rel.group_children[kit_id] = [child.id for child in outline.children]
                     rel.decor.update(child.id for child in outline.children if child.kind == "decor")
                 if kit_id in kits:
@@ -182,7 +184,7 @@ def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
 # ---------------------------------------------------------------- relations
 
 def _exempt_pairs(rel: Relations) -> set[frozenset[str]]:
-    pairs: set[frozenset[str]] = set()
+    pairs = {frozenset(pair) for pair in rel.overlap_pairs}
     for lab, tgt in rel.label_target.items():
         pairs.add(frozenset((lab, tgt)))
     for con, (a, b) in rel.connector_ends.items():

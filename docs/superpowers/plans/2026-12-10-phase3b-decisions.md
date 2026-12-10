@@ -2,7 +2,7 @@
 
 The approved design records D1–D21. This log records the choices made while implementing it.
 
-Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../results/phase3b-gate.md). The [boat replay](../../results/phase3b-boat-replay.md) isolates and retests the Kits scene workflow. Tasks 12 and 13 are pending.
+Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../results/phase3b-gate.md). The [boat replay](../../results/phase3b-boat-replay.md) isolates and retests the Kits scene workflow. The requested force and plot kits are implemented. The timeline kit and four-studio evaluation are pending.
 
 | Task | Decision | Reason |
 |---|---|---|
@@ -44,3 +44,15 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | Keep compact repair on the same diagram-only contract. Allow a different public kit when the repair evidence calls for it. | A repair that needs to express a comparison can change the template without reconstructing the scene or adding free-form shapes. The internal safe kit is outside the model response contract. |
 | Track render subprocess completion directly through non-blocking child polling and keep a file-backed log. | The original third scene wrote its MP4 but the event loop missed the exit. Direct polling reaps the child and preserves the existing timeout and cancellation behavior. |
 | Replay the original three storyboard scenes. Reuse their available audio and use captions on the scenes that were muted in the original run. | This holds storyboard choices and voice inputs constant and avoids using Groq quota to regenerate unrelated planning or speech. Kit selection, layout checks, repair, rendering, and vision checks run through the production workflow. |
+
+## Force and plot boat replay
+
+| Decision | Reason |
+|---|---|
+| Add the two requested public kits to the existing compact slot path. Leave timeline for its own task. | The boat lesson needs a quantitative pressure trend and directed force vectors. The current storyboard has no time sequence that needs a timeline. |
+| Draw one force per cardinal direction around a labelled body. Use a shared length scale for magnitude and place water or ground as contextual geometry. | Equal force magnitudes remain visually equal, including across different directions. A single vector per direction keeps anchors and labels distinct in the supported layout. |
+| Use labelled numerical axes, up to two curves, and optional marked values. Sample a restricted arithmetic expression locally and check that sampled points and marks fit the chosen ranges. | The slope has a quantitative visual meaning. Invalid or unbounded expressions can be repaired before render, and model output never becomes arbitrary code in the scene. |
+| Put curve names in a color-matched legend above the plotting area and place optional point labels beside their dots. | Legend text stays clear of endpoints and leaves room for numeric point labels. |
+| Exempt specific intended geometry contacts, including a curve drawn over its axes and a force vector attached to its body. | The probe uses bounding boxes. The remaining unrelated elements still go through the usual overlap and label checks. |
+| Prefer a plot for quantity-versus-quantity claims and a force diagram for direction or balance. For the water example use gauge pressure, about 9.8 kPa per metre of depth. | Pressure at the surface is zero relative to atmospheric pressure. This distinguishes the scientific trend from a list of depth labels. |
+| Replay the same three boat scenes and original voice inputs with the existing Groq coder and vision settings, in fresh isolated storage. | The earlier boat replay supplies a like-for-like comparison of the new visual templates. |

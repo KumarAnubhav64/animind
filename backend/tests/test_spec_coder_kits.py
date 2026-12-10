@@ -77,7 +77,7 @@ def test_kit_repair_uses_the_same_compact_schema(monkeypatch):
     async def structured(_model, messages, schema, **kwargs):
         assert schema is KitDraft
         assert "steps[0].label" in messages[-1][1]
-        return KitDraft.model_validate(KITS_EXAMPLES[2])
+        return KitDraft.model_validate(next(example for example in KITS_EXAMPLES if example["kit"] == "comparison"))
 
     monkeypatch.setattr(spec_coder_kits, "structured_call", structured)
     monkeypatch.setattr(spec_repair, "planner_llm", lambda: object())

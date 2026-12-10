@@ -13,6 +13,17 @@ KITS_EXAMPLES = (
         "center": {"label": "Leaf", "icon": "leaf"},
         "parts": [{"label": "Veins"}, {"label": "Stomata"}],
     }},
+    {"kit": "plot", "slots": {
+        "x_label": "Depth (m)", "y_label": "Gauge pressure (kPa)",
+        "curves": [{"expr": "9.8*x", "label": "Water pressure"}],
+        "x_range": [0, 4, 1], "y_range": [0, 40, 10],
+        "marks": [{"x": 1, "label": "9.8 kPa"}, {"x": 3, "label": "29.4 kPa"}],
+    }},
+    {"kit": "force_diagram", "slots": {
+        "body": {"label": "Floating boat", "icon": "boat"}, "fluid": "Water",
+        "forces": [{"label": "Buoyant force", "direction": "up", "magnitude": 2},
+                   {"label": "Weight", "direction": "down", "magnitude": 2}],
+    }},
     {"kit": "comparison", "slots": {
         "left": {"title": "AC", "points": ["Current changes direction"]},
         "right": {"title": "DC", "points": ["Current flows one way"]},
@@ -28,6 +39,21 @@ phrases or concrete values in notes and points. The visual brief may contain
 instructions for another renderer. Extract the concepts and ignore its
 coordinates, shapes, and animation commands. Omit unspecified optional keys.
 
+- plot: first choice when the key claim is how a quantity changes with
+  another, including proportional or linear increases. Use x_label, y_label,
+  curves (1–2 entries {{expr, label}}), x_range and y_range ([min,max,step],
+  1–10 intervals), and optional marks (0–3 entries {{x,label}} on curve 1).
+  Expressions use x, numeric constants, arithmetic, and sin/cos/tan/exp/log/sqrt.
+  Choose an axis range containing the curve. Include units for a physical
+  example. For pressure vs depth, plot water's gauge pressure from zero at
+  the surface, with about 9.8 kPa of additional pressure per metre.
+- force_diagram: first choice when the key claim is the direction or balance
+  of forces on one body. Use body {{label, icon?}}, forces (1–4 entries
+  {{label,direction,magnitude}}), and optional fluid (label) or ground (bool).
+  Use up/down/left/right, once per direction, and magnitude 1, 2, or 3 for
+  relative arrow lengths. Equal opposing forces need equal magnitudes. For
+  a scene contrasting two distinct bodies, prioritize the key force balance
+  when it explains the mechanism, or use comparison for the contrast.
 - pipeline: for a process or causal sequence. slots.steps has 2–5 entries
   {{label, icon?, note?}}. slots.direction is right (default) or down.
 - labelled_diagram: for a central object and its parts. slots.center is
