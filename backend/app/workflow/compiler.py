@@ -31,6 +31,7 @@ RECURSION_LIMIT = 60
 SUMMARY_KEYS = (
     "error", "qa_issues", "qa_warning", "attempts", "approved", "issues", "detail",
     "blocking", "warnings", "by_check", "layout_defects", "qa_failures", "check_results",
+    "fell_back", "spec_error",
 )
 _MAX_TEXT = 2000
 
@@ -57,6 +58,9 @@ class SceneRunState(SceneState, total=False):
     best_qa_score: float | None
     render_spec_repairs: int
     repair_trigger: str | None
+    spec_failed: bool
+    safe_kit: bool
+    safe_kit_exhausted: bool
 
 
 class RunContext(BaseModel):

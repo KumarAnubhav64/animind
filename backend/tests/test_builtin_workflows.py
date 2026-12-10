@@ -66,6 +66,7 @@ def test_sync_inserts_all_builtins_default_unchanged(isolated_storage):
         "Default": store.load_default_workflow(),
         "Quality v2": _builtin("quality_v2.json"),
         "Direct code": _builtin("direct_code.json"),
+        "Kits": _builtin("kits.json"),
     }
     assert set(first) == set(expected)
     for name, row in first.items():
@@ -84,7 +85,7 @@ def test_sync_inserts_all_builtins_default_unchanged(isolated_storage):
     }
 
 
-@pytest.mark.parametrize("name", ["Quality v2", "Direct code"])
+@pytest.mark.parametrize("name", ["Quality v2", "Direct code", "Kits"])
 def test_evaluate_accepts_builtin_name(isolated_storage, monkeypatch, name):
     topics = isolated_storage / "topics.txt"
     topics.write_text("Why boats float\n", encoding="utf-8")
@@ -128,7 +129,7 @@ def _stub_scene_io(monkeypatch, tmp_path, *, layout_blocks=False, vision_fails=F
     async def voiceover(state):
         return {"audio_path": None, "audio_duration": 8.0, "muted": True}
 
-    async def generate_spec_with(state, schema, prompt, mode):
+    async def generate_spec_with(state, schema, prompt, mode, **kwargs):
         assert (schema, mode) == (SceneSpecV2, "v2")
         return {"spec_json": spec.dump_clean_json(), "code": compile_spec(spec, 8.0, mode=mode)}
 
@@ -202,7 +203,7 @@ def _stub_scene_io(monkeypatch, tmp_path, *, layout_blocks=False, vision_fails=F
     return repair_prompts
 
 
-def _compile_and_run(tmp_path, filename):
+def _compile_and_run(tmp_path, filename, *, status="ready"):
     completed = []
 
     async def record(visit):
@@ -217,7 +218,7 @@ def _compile_and_run(tmp_path, filename):
         "project_id": ctx.project_id, "scene_id": ctx.scene_id, "attempts": 1,
         "narration": "The boat floats.", "visual_description": "Show a hull above the water.",
     }))
-    assert result["status"] == "ready"
+    assert result["status"] == status
     return result, completed
 
 
@@ -272,3 +273,39 @@ def test_direct_code_render_error_routes_to_fixer(isolated_storage, monkeypatch)
     ]
     assert result["code"] == "fixed animation"
     assert not prompts
+
+
+def test_kits_validates():
+    workflow = _builtin("kits.json")
+    assert workflow.name == "Kits"
+    assert validate_workflow(workflow) == []
+    _assert_shared_studio(workflow)
+
+
+def test_kits_happy_route(isolated_storage, monkeypatch):
+    _stub_scene_io(monkeypatch, isolated_storage)
+    result, visits = _compile_and_run(isolated_storage, "kits.json")
+    assert visits == [
+        ("voiceover", "next"), ("spec_coder_kits", "next"), ("math_check", "next"),
+        ("layout_check", "ok"), ("render", "ok"),
+    ] + QUALITY_ACCEPT
+    assert not result.get("fell_back")
+
+
+@pytest.mark.parametrize("render_failures", [0, 1])
+def test_kits_spec_failure_uses_safe_kit_once(isolated_storage, monkeypatch, render_failures):
+    _stub_scene_io(monkeypatch, isolated_storage, render_failures=render_failures)
+
+    async def spec_failure(*args, **kwargs):
+        return {"spec_failed": True}
+
+    monkeypatch.setattr(scene_graph, "generate_spec_with", spec_failure)
+    result, visits = _compile_and_run(
+        isolated_storage, "kits.json", status="failed" if render_failures else "ready",
+    )
+    assert visits[:3] == [("voiceover", "next"), ("spec_coder_kits", "failed"), ("safe_kit", "next")]
+    assert result["fell_back"] is True
+    if render_failures:
+        assert visits[-3:] == [("render", "error"), ("safe_kit", "failed"), ("fail_scene", None)]
+    else:
+        assert visits[-3:] == QUALITY_ACCEPT

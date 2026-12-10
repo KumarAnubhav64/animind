@@ -304,7 +304,7 @@ def apply_fixes(spec: SceneSpec, fixes: list[dict]) -> bool:
             continue
         for beat in spec.beats:
             for index, action in enumerate(beat.actions):
-                if action.id != target_id:
+                if action.id != target_id or action.op in {"use_kit", "reveal"}:
                     continue
                 try:
                     beat.actions[index] = action.model_copy(update={field: value})
