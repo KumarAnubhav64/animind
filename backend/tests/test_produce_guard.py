@@ -114,7 +114,7 @@ def test_produce_project_waits_for_scenes_before_producing(monkeypatch):
 
     monkeypatch.setattr(production_service, "publish", fake_publish)
     monkeypatch.setattr(production_service, "_discard_final", lambda _pid: None)
-    monkeypatch.setattr(production_service, "_reset_scenes", lambda scenes: None)
+    monkeypatch.setattr(production_service, "_reset_scenes", lambda scenes, from_idx=0: None)
 
     async def fake_produce_sequential(scenes, start_idx=0):
         state["produced"] = [s.id for s in scenes]

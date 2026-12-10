@@ -44,16 +44,28 @@ def _discard_final(project_id: str):
     _final_path(project_id).unlink(missing_ok=True)
 
 
-def project_artifacts_ready(project_id: str) -> bool:
-    scenes = scene_repo.list_for_project(project_id)
-    return bool(scenes) and all(
+def _scene_delivered(scene: Scene) -> bool:
+    """A finished scene whose code and video are still on disk."""
+    return (
         scene.status == "ready"
         and bool((scene.manim_code or "").strip())
         and (path := resolve_stored(scene.video_path)) is not None
         and path.is_file()
         and path.stat().st_size >= 1024
-        for scene in scenes
     )
+
+
+def project_artifacts_ready(project_id: str) -> bool:
+    scenes = scene_repo.list_for_project(project_id)
+    return bool(scenes) and all(_scene_delivered(scene) for scene in scenes)
+
+
+def _resume_index(scenes: list[Scene]) -> int:
+    """First scene that still needs production; earlier finished scenes are kept."""
+    for scene in sorted(scenes, key=lambda item: item.idx):
+        if not _scene_delivered(scene):
+            return scene.idx
+    return max((scene.idx for scene in scenes), default=-1) + 1
 
 
 def reconcile_ready_projects():
@@ -542,13 +554,20 @@ async def produce_project(project_id: str, *, scene_timeout: float | None = None
         await publish(project_id, {"type": "project", "status": "producing"})
 
         scenes = await _wait_for_storyboard(project_id)
-        _reset_scenes(scenes)
+        # Resume: keep finished scenes before the first unfinished one, so a
+        # failure in scene 2 does not cost scene 1 again.
+        start_idx = _resume_index(scenes)
+        if start_idx > 0:
+            await publish(project_id, {"type": "workflow", "agent": "Producer", "node": "resume",
+                                       "message": f"Keeping {start_idx} finished scene(s); resuming at scene {start_idx + 1}.",
+                                       "details": {"start_idx": start_idx}})
+        _reset_scenes(scenes, start_idx)
 
         if settings.sequential_scenes:
             if scene_timeout is None:
-                results = await _produce_sequential(scenes)
+                results = await _produce_sequential(scenes, start_idx=start_idx)
             else:
-                results = await _produce_sequential(scenes, scene_timeout=scene_timeout)
+                results = await _produce_sequential(scenes, start_idx=start_idx, scene_timeout=scene_timeout)
             if not all(results.get(scene.idx, False) for scene in scenes):
                 failed = [
                     str(scene.idx + 1)
@@ -566,7 +585,10 @@ async def produce_project(project_id: str, *, scene_timeout: float | None = None
                         scene, produce_scene(scene, workflow=workflow), scene_timeout
                     )
 
-            results = await asyncio.gather(*(worker(s) for s in scenes))
+            async def keep_or_produce(scene: Scene) -> bool:
+                return True if scene.idx < start_idx else await worker(scene)
+
+            results = await asyncio.gather(*(keep_or_produce(s) for s in scenes))
             if not all(results):
                 failed = [str(scene.idx + 1) for scene, ok in zip(scenes, results) if not ok]
                 raise RuntimeError(f"Scene production failed: {', '.join(failed)}")
