@@ -204,7 +204,9 @@ class SpecCompilerV2(SpecCompiler):
                 anims.append(f"{'Create' if kind in {'connector', 'curve'} else 'FadeIn'}({var})")
                 roots.append(var)
             group = _var(kit_id)
-            self.emit(f"self.play({', '.join(anims)}, run_time=0.8)", 0.8)
+            cue = outline.cues.get(item)
+            duration = cue.reveal_seconds if cue else 0.8
+            self.emit(f"self.play({', '.join(anims)}, run_time={duration:g})", duration)
             self.emit(f"self.add({group}.add({', '.join(roots)}))")
             shown.add(item)
 

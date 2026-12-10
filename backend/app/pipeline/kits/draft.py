@@ -18,14 +18,27 @@ class KitDraft(BaseModel):
         kit = get_kit(self.kit)
         if kit is None or kit.hidden:
             raise ValueError(f"Choose an available diagram kit, got {self.kit!r}")
-        slots = kit.Slots.model_validate(self.slots)
+        guided_by_default = kit.name == "binary_search" and "pacing" not in self.slots
+        raw_slots = {**self.slots, "pacing": "guided"} if guided_by_default else self.slots
+        slots = kit.Slots.model_validate(raw_slots)
         normalized = _normalize_icons(slots.model_dump(exclude_none=True))
         slots = kit.Slots.model_validate(normalized)
         diagram_id = "diagram"
         outline = kit.outline(diagram_id, slots)
+        if guided_by_default and duration is not None:
+            minimum = 2 + sum(cue.reveal_seconds for cue in outline.cues.values())
+            if duration < minimum:
+                normalized["pacing"] = "compact"
+                slots = kit.Slots.model_validate(normalized)
+                outline = kit.outline(diagram_id, slots)
         # Leave about half the audio for reading the finished diagram. Reveal
         # at least one new item per beat, even in short or silent scenes.
         pause = max(0, min(3, ((duration or 0) * 0.55 - 2) / len(outline.items) - 0.8))
+        hold_scale = 1.0
+        if outline.cues and duration is not None:
+            reveal_total = sum(cue.reveal_seconds for cue in outline.cues.values())
+            natural_hold = sum(cue.hold_seconds for cue in outline.cues.values())
+            hold_scale = max(0.0, min(1.0, (duration - 2 - reveal_total) / natural_hold))
         beats = []
         for index, item in enumerate(outline.items):
             action = (
@@ -35,9 +48,12 @@ class KitDraft(BaseModel):
                 else SpecActionV2(op="reveal", target=diagram_id, items=[item])
             )
             actions = [action]
-            if pause >= 0.2 and index < len(outline.items) - 1:
-                actions.append(SpecActionV2(op="wait", seconds=round(pause, 1)))
-            beats.append(SpecBeatV2(description=f"Reveal {item}", actions=actions))
+            cue = outline.cues.get(item)
+            hold = cue.hold_seconds * hold_scale if cue else pause
+            if hold >= 0.2 and (cue or index < len(outline.items) - 1):
+                actions.append(SpecActionV2(op="wait", seconds=round(hold, 1)))
+            description = cue.description if cue else f"Reveal {item}"
+            beats.append(SpecBeatV2(description=description, actions=actions))
         return SceneSpecV2(
             title=title,
             layout={"regions": [{"name": "full", "area": "full", "at": [0, -0.15]}]},

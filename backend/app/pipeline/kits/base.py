@@ -36,6 +36,13 @@ class ChildSpec:
     slot_path: str
 
 
+@dataclass(frozen=True)
+class KitCue:
+    description: str
+    reveal_seconds: float
+    hold_seconds: float
+
+
 @dataclass
 class KitOutline:
     children: list[ChildSpec] = field(default_factory=list)
@@ -45,6 +52,7 @@ class KitOutline:
     item_children: dict[str, list[str]] = field(default_factory=dict)
     checks: list[tuple[str, list[str]]] = field(default_factory=list)
     overlap_pairs: list[tuple[str, str]] = field(default_factory=list)
+    cues: dict[str, KitCue] = field(default_factory=dict)
 
     def select_items(self, requested: list[str] | str | None) -> list[str]:
         if requested is None or requested == "all" or "all" in requested:

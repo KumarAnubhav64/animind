@@ -64,3 +64,11 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | Add a binary-search kit whose slots contain only a sorted array and target. Calculate every midpoint, comparison, and next range in the backend. | The pipeline kit lists steps but cannot depict the algorithm’s changing candidate set. Computing the trace also prevents the model from generating contradictory comparisons. |
 | Keep columns aligned across successive rows. Use blue for active cells, amber for the current midpoint, green for a match, and muted gray for discarded cells. Include each candidate count and comparison in text. | Viewers can track exactly which cells were discarded and read the state without relying on color alone. |
 | Use the same nine integers and target 23 from the worked explanation in a controlled one-scene test. Run the normal Kits scene workflow with live model selection, voiceover, layout, render, and vision. | Fixing the storyboard inputs verifies the intended 9 → 4 → 1 trace while exercising the production generation and rendering path. |
+
+## Paced binary search video
+
+| Decision | Reason |
+|---|---|
+| Give each search step four visual beats for the range, midpoint, comparison, and decision. Keep all three rows aligned and turn the match outline green only after the final decision. | The prior video revealed an entire decision at once. Separating the events gives each comparison time to register while keeping the original worked example. |
+| Store guided pacing explicitly in new binary-search specs. Saved compact specs still render as before. Use compact pacing for a newly generated clip when its narration is shorter than the guided animation itself. | Original MP4s and specs remain reproducible. A short voiceover can still include the final search result instead of cutting it off. |
+| Generate one spoken cue per visual beat for this export. Use each WAV segment’s measured duration to hold the frame and add a short pause before the next cue. | The animation advances after the spoken explanation, with extra time after a discard and the final match. The replay uses the saved numbers and target. |
