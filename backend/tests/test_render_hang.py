@@ -1,4 +1,8 @@
 import asyncio
+import subprocess
+import sys
+
+import pytest
 
 from app.pipeline import renderer
 
@@ -11,42 +15,33 @@ class VideoScene(Scene):
 """
 
 
-class _HungProc:
-    """A child whose exit notification asyncio never delivers."""
+@pytest.mark.parametrize("cancel", [False, True])
+def test_render_reaps_stalled_child(tmp_path, monkeypatch, cancel):
+    spawn = subprocess.Popen
+    started = asyncio.Event()
+    children = []
 
-    pid = 99999999
-    returncode = None
-
-    def __init__(self):
-        self.killed = False
-
-    async def communicate(self):
-        await asyncio.Event().wait()
-
-    async def wait(self):
-        await asyncio.Event().wait()
-
-    def kill(self):
-        self.killed = True
-
-
-def test_render_returns_when_child_exit_is_lost(tmp_path, monkeypatch):
-    proc = _HungProc()
-
-    async def fake_exec(*args, **kwargs):
+    def fake_spawn(_cmd, **kwargs):
+        proc = spawn([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
+        children.append(proc)
+        started.set()
         return proc
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
-    monkeypatch.setattr(renderer, "RENDER_TIMEOUT_S", 0.2)
-    monkeypatch.setattr(renderer, "REAP_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(renderer.subprocess, "Popen", fake_spawn)
+    monkeypatch.setattr(renderer, "RENDER_TIMEOUT_S", 2 if cancel else 0.2)
+    monkeypatch.setattr(renderer, "REAP_TIMEOUT_S", 1)
 
     async def run():
-        return await asyncio.wait_for(
-            renderer.render_manim(CODE, tmp_path / "w", tmp_path / "m"), 5
-        )
+        task = asyncio.create_task(renderer.render_manim(CODE, tmp_path / "w", tmp_path / "m"))
+        if cancel:
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        else:
+            ok, error, video = await asyncio.wait_for(task, 3)
+            assert not ok and "timed out" in error and video is None
 
-    ok, err, path = asyncio.run(run())
-    assert ok is False
-    assert "did not report" in err
-    assert path is None
-    assert proc.killed
+    asyncio.run(run())
+    assert children[0].poll() is not None
+    assert list((tmp_path / "w").glob(".render-*")) == []

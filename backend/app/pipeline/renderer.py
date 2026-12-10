@@ -4,6 +4,7 @@ import glob
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -578,6 +579,12 @@ def detect_get_area_misuse(tree: ast.AST) -> str | None:
     return None
 
 
+async def _wait_for_render_exit(proc: subprocess.Popen, seconds: float) -> None:
+    async with asyncio.timeout(seconds):
+        while proc.poll() is None:
+            await asyncio.sleep(0.1)
+
+
 async def render_manim(
     code: str, work_dir: Path, media_dir: Path
 ) -> tuple[bool, str, str | None]:
@@ -622,39 +629,28 @@ async def render_manim(
         str(attempt_media_dir),
     ]
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            cwd=str(work_dir),
-        )
-        try:
-            stdout, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=RENDER_TIMEOUT_S
-            )
-        except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        # Own the waitpid lifecycle directly. The asyncio child watcher can
+        # miss Manim's exit, leaving an already-completed render in limbo.
+        with (attempt_media_dir / "manim.log").open("w+b") as log:
+            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=work_dir)
             try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            reaped = True
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=REAP_TIMEOUT_S)
-            except asyncio.TimeoutError:
-                # asyncio never saw the child's exit (zombie). Reap it
-                # directly, without blocking, and give up on the render.
+                await _wait_for_render_exit(proc, RENDER_TIMEOUT_S)
+            except (TimeoutError, asyncio.CancelledError) as error:
                 try:
-                    os.waitpid(proc.pid, os.WNOHANG)
-                except (ChildProcessError, OSError):
+                    proc.kill()
+                except ProcessLookupError:
                     pass
-                reaped = False
-            if isinstance(exc, asyncio.CancelledError):
-                raise
-            if not reaped:
-                return False, "Manim render process did not report its exit", None
-            return False, f"Manim render timed out after {RENDER_TIMEOUT_S:g}s", None
+                try:
+                    await _wait_for_render_exit(proc, REAP_TIMEOUT_S)
+                except TimeoutError:
+                    if isinstance(error, TimeoutError):
+                        return False, "Manim render process could not be reaped", None
+                if isinstance(error, asyncio.CancelledError):
+                    raise
+                return False, f"Manim render timed out after {RENDER_TIMEOUT_S:g}s", None
 
-        output = stdout.decode(errors="replace")[-4000:]
+            log.seek(max(log.seek(0, os.SEEK_END) - 4000, 0))
+            output = log.read().decode(errors="replace")
         if proc.returncode != 0:
             return False, output, None
 
