@@ -3,7 +3,7 @@ from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     router_base_url: str = "https://agentrouter.org/v1"
     sequential_scenes: bool = True  # roll context forward scene-to-scene (quality > speed)
     continuity_recent_specs: int = 2  # raw spec_json blocks fed to the next scene's generator
-    max_scenes: int = 4
+    max_scenes: int = Field(default=8, ge=1, le=8)
     max_narration_seconds: int = 35
 
     research_enabled: bool = True  # web-search the topic before the Writer plans

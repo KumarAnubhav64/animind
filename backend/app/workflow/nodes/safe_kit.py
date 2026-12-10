@@ -1,5 +1,6 @@
 """Deterministic final render candidate for the Kits studio."""
 from app.pipeline.safe_kit import build_safe_kit_spec
+from app.pipeline.pacing import pace_spec
 from app.pipeline.spec_compiler import compile_spec
 from app.pipeline.treatment import generate_treatment
 from app.workflow.nodes._scene_common import code_artifacts, write_run_file
@@ -27,6 +28,7 @@ class SafeKitNode(NodeType):
         visual = state.get("visual_description") or ""
         duration = state.get("audio_duration")
         spec = build_safe_kit_spec(title, narration, visual)
+        spec = pace_spec(spec, state.get("narration_cues", []), duration)
         spec_json = spec.dump_clean_json()
         return {
             "spec_json": spec_json, "code": compile_spec(spec, duration, mode="v2"),

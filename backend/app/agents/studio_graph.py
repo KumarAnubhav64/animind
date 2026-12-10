@@ -6,7 +6,7 @@ feasibility; rejected storyboards go back to the Director (max 2 revisions).
 
 import json
 import logging
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
@@ -38,6 +38,7 @@ class StudioState(TypedDict):
     issues: list[str]
     revisions: int
     approved: bool
+    scene_limit: NotRequired[int]
 
 
 async def research_node(state: StudioState) -> dict[str, Any]:
@@ -104,6 +105,8 @@ async def direct_node(state: StudioState) -> dict[str, Any]:
             state["subject"],
             research_brief=research,
         )
+    limit = state.get("scene_limit", get_settings().max_scenes)
+    prompt += f"\n\nChoose the number of scenes the explanation needs, from 1 to {limit}."
     storyboard = await structured_call(
         planner_llm(),
         [("system", prompt_override("director", DIRECTOR_SYSTEM_PROMPT)), ("human", prompt)],
@@ -117,11 +120,21 @@ async def direct_node(state: StudioState) -> dict[str, Any]:
 
 
 async def review_node(state: StudioState) -> dict[str, Any]:
+    limit = state.get("scene_limit", get_settings().max_scenes)
+    count = len((state.get("storyboard") or {}).get("scenes", []))
+    if count > limit:
+        return {"approved": False, "issues": [
+            f"Combine related scenes into at most {limit} scenes while preserving every key idea."
+        ]}
+    brief = f"Production scene limit: {limit}.\n"
+    target_duration = (state.get("outline") or {}).get("target_duration_seconds")
+    if target_duration is not None:
+        brief += f"Writer's target video duration: {target_duration} seconds.\n"
     report = await structured_call(
         planner_llm(),
         [
             ("system", prompt_override("producer", PRODUCER_SYSTEM_PROMPT)),
-            ("human", json.dumps(state["storyboard"], indent=2)),
+            ("human", brief + json.dumps(state["storyboard"], indent=2)),
         ],
         FeasibilityReport,
         project_id=state.get("project_id"),

@@ -13,6 +13,7 @@ class KitDraft(BaseModel):
 
     kit: str
     slots: dict[str, Any]
+    cue_order: list[int] | None = None
 
     def to_spec(self, title: str, duration: float | None) -> SceneSpecV2:
         kit = get_kit(self.kit)
@@ -53,7 +54,8 @@ class KitDraft(BaseModel):
             if hold >= 0.2 and (cue or index < len(outline.items) - 1):
                 actions.append(SpecActionV2(op="wait", seconds=round(hold, 1)))
             description = cue.description if cue else f"Reveal {item}"
-            beats.append(SpecBeatV2(description=description, actions=actions))
+            cue_index = self.cue_order[index] if self.cue_order and len(self.cue_order) == len(outline.items) else None
+            beats.append(SpecBeatV2(description=description, actions=actions, narration_cue=cue_index))
         return SceneSpecV2(
             title=title,
             layout={"regions": [{"name": "full", "area": "full", "at": [0, -0.15]}]},

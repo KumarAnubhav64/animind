@@ -27,7 +27,9 @@ def for_each_scene_params(wf: Workflow) -> dict:
     load_builtin_nodes()
     cls = get_node_type("for_each_scene")
     nodes = [n for n in wf.nodes if n.type == "for_each_scene"]
-    return cls.resolve_params(nodes[0].params if nodes else {})
+    params = cls.resolve_params(nodes[0].params if nodes else {})
+    params["max_scenes"] = cls.effective_param(params, "max_scenes")
+    return params
 
 
 def create_project(
@@ -113,10 +115,14 @@ async def generate_storyboard(project_id: str):
             project.audience_level,
             project.subject,
         )
+        n_scenes = len(storyboard.scenes)
+        if n_scenes > max_scenes:
+            raise ValueError(
+                f"Director returned {n_scenes} scenes after revisions; this workflow allows {max_scenes}."
+            )
         if outline is not None:
             project_repo.update(project.id, outline_json=json.dumps(outline, ensure_ascii=False))
-        n_scenes = len(storyboard.scenes[:max_scenes])
-        for i, scene_plan in enumerate(storyboard.scenes[:max_scenes]):
+        for i, scene_plan in enumerate(storyboard.scenes):
             scene_repo.create(
                 project_id=project.id,
                 idx=i,

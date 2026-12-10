@@ -80,3 +80,13 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | Reuse the three accepted boat specs and add named pacing cues to the plot, force diagram, and comparison kits. | The prior replay already verified the three visual explanations. Reusing them makes it possible to isolate the pacing change. |
 | Give the axes, curve, and each pressure marker separate cues. Reveal buoyancy and weight separately. Reveal each hull comparison column before the takeaway. | Each detail appears with the phrase that explains it. The curve has a longer draw time than a point marker, and the reveal stays on screen through the spoken cue. |
 | Time this export from the measured WAV lengths and leave a short pause between cues and a longer hold at each scene end. Use local speech for the hull scene after the provider declined its audio requests. | The three videos can be stitched with narration in every scene. The last chapter uses a different voice because the Groq speech quota ran out. |
+
+## Automatic pacing and scene count
+
+| Decision | Reason |
+|---|---|
+| Prepare narration cues in the shared voiceover step. Measure the generated speech WAVs and assemble them with pauses before generation and rendering. | The timing is available to every studio, including during repair. A single-take retry estimates cue boundaries if segmented speech is unavailable. Muted output uses the same timeline for captions. |
+| Persist beat endpoints in generated specs. Resolve explicit ordered cue mappings first and distribute beats across the narration timeline when a mapping is absent. | Layout checks, render retries, and saved-spec recompiles see the same beat times. Spec-based scenes hold deterministically, while direct-code scenes receive the numbered timeline as animation instructions. |
+| Let the Director select the chapter count inside a configurable limit, eight by default. Give the limit to the Director and Producer and request revision before persisting an over-limit storyboard. | A focused explanation can use one scene and a more involved one can use several. The service no longer drops scenes from the end of an over-limit plan. |
+
+Verification used measured PCM fixtures, a real Manim beat-timing probe, and a live one-scene Kits smoke test. Groq reached its speech quota in the live test, so it exercised the automatically timed caption path. The scene passed the layout and vision gates and completed without a safe-kit fallback. The older voiceover fixtures still verify the voiced timeline independently.

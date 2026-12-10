@@ -10,6 +10,7 @@ from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
 from app.pipeline.kits.registry import kit_slot_path
 from app.pipeline.layout_checks import top_level_ids
+from app.pipeline.pacing import pace_spec
 from app.pipeline.spec_compiler import compile_spec
 from app.prompts.spec_coder_kits import SPEC_CODER_KITS_SYSTEM_PROMPT
 from app.prompts.spec_repair import SPEC_REPAIR_SYSTEM_PROMPT, SpecRepair, spec_repair_user_prompt
@@ -133,6 +134,7 @@ class SpecRepairNode(NodeType):
             if removed:
                 update["detail"] = f"repair rejected: removed {', '.join(sorted(removed))}"
                 break
+            candidate = pace_spec(candidate, state.get("narration_cues", []), duration)
             issues = candidate.validate_ids()
             if issues:
                 continue

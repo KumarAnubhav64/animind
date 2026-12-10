@@ -3,8 +3,6 @@ import logging
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
-from moviepy import AudioFileClip
-
 from app.agents.llm import (
     _fit_to_budget,
     _CODER_MAX_TOKENS,
@@ -20,6 +18,10 @@ from app.config import get_settings
 from app.workflow.overrides import prompt_override
 from app.pipeline.renderer import normalize_manim_code, render_manim, validate_visual_code
 from app.pipeline.telemetry import record as _record_call
+from app.pipeline.pacing import (
+    NarrationCue, assemble_narration, cue_prompt, estimated_timeline, pace_spec,
+    split_narration, whole_audio_timeline,
+)
 from app.pipeline.video import merge_audio_video
 from app.prompts import (
     CODER_SYSTEM_PROMPT,
@@ -223,6 +225,7 @@ class SceneState(TypedDict):
     # evolving
     audio_path: str | None
     audio_duration: float | None
+    narration_cues: NotRequired[list[NarrationCue]]
     muted: bool
     code: str | None
     error: str | None
@@ -263,38 +266,45 @@ def estimate_duration(narration: str) -> float:
     return max(8.0, len(narration.split()) / WORDS_PER_SECOND)
 
 
+def muted_pacing(narration: str) -> dict[str, Any]:
+    cues, duration = estimated_timeline(narration)
+    return {"audio_path": None, "audio_duration": duration, "narration_cues": cues,
+            "muted": True, "status": "coding"}
+
+
 async def synth_tts(state: SceneState) -> dict[str, Any]:
     settings = get_settings()
     out = scene_dir(settings.media_dir, state["project_id"], state["scene_id"]) / "audio.wav"
     out.parent.mkdir(parents=True, exist_ok=True)
+    narration = state["narration"]
+    texts = split_narration(narration)
+    if not texts:
+        return muted_pacing(narration)
+
+    def synthesize():
+        try:
+            return assemble_narration(texts, [synthesize_speech(text) for text in texts])
+        except Exception:
+            # Older providers and rate-limited requests can still succeed with one take.
+            wav = synthesize_speech(narration)
+            padded, measured, duration = assemble_narration([narration], [wav])
+            phrase = measured[0]
+            cues = whole_audio_timeline(narration, phrase["end"] - phrase["start"])
+            for cue in cues:
+                cue["start"] += phrase["start"]
+                cue["end"] += phrase["start"]
+            return padded, cues, duration
+
     try:
-        wav = await asyncio.to_thread(synthesize_speech, state["narration"])
+        wav, cues, duration = await asyncio.to_thread(synthesize)
         out.write_bytes(wav)
-
-        def read_duration() -> float:
-            clip = AudioFileClip(str(out))
-            try:
-                return float(clip.duration)
-            finally:
-                clip.close()
-
-        duration = await asyncio.to_thread(read_duration)
-        return {"audio_path": str(out), "audio_duration": duration, "muted": False, "status": "coding"}
-    except Exception as e:  # noqa: BLE001
-        error_msg = str(e).lower()
-        is_rate_limit = "429" in error_msg or "rate_limit" in error_msg or "tpd" in error_msg
-        if is_rate_limit:
-            # Rate limit: fall back to muted scene with subtitles
-            logger.warning("TTS rate-limited for scene %s — producing muted scene with captions", state["scene_id"])
-            return {
-                "audio_path": None,
-                "audio_duration": estimate_duration(state["narration"]),
-                "muted": True,
-                "status": "coding",
-            }
-        # Other errors: raise so retry logic can attempt again
-        logger.error("TTS failed for scene %s (%s)", state["scene_id"], e)
-        raise RuntimeError(f"TTS synthesis failed: {e}") from e
+        return {"audio_path": str(out), "audio_duration": duration, "narration_cues": cues,
+                "muted": False, "status": "coding"}
+    except Exception as error:
+        if any(marker in str(error).lower() for marker in ("429", "rate_limit", "tpd")):
+            logger.warning("TTS rate-limited for scene %s — timing captions locally", state["scene_id"])
+            return muted_pacing(narration)
+        raise RuntimeError(f"TTS synthesis failed: {error}") from error
 
 
 async def generate_spec(state: SceneState) -> dict[str, Any]:
@@ -344,6 +354,12 @@ async def generate_spec_with(
         muted=state.get("muted", False),
         recent_specs=state.get("recent_specs") or "",
     )
+    cues = state.get("narration_cues", [])
+    if cues:
+        msg += cue_prompt(cues) + (
+            "\nIn the spec, use narration_cue on every beat to identify the cue it illustrates. "
+            "Start at cue 1. Cue numbers stay in order and several beats may share a cue."
+        )
     # Inject verified reference data if the topic matches a known entry
     _ref = lookup_reference(state["title"], state["narration"], state.get("visual_description") or "")
     if _ref:
@@ -394,7 +410,7 @@ async def generate_spec_with(
             )
         # Guarantee a spatial layout exists even if the model kept omitting it —
         # derive one deterministically from where the actions place content.
-        parsed = derive_layout(parsed)
+        parsed = pace_spec(derive_layout(parsed), state.get("narration_cues", []), state.get("audio_duration"))
         await _progress(
             f"Structured {len(parsed.beats)} beats into a declarative spec ({len(parsed.beats)} action groups); compiling to Manim code."
         )
@@ -538,6 +554,7 @@ async def generate_code(state: SceneState, feedback: str = "") -> dict[str, Any]
         muted=state.get("muted", False),
         recent_specs=state.get("recent_specs") or "",
     )
+    msg += cue_prompt(state.get("narration_cues", []))
     # Inject verified reference data if the topic matches a known entry
     _ref = lookup_reference(state["title"], state["narration"], state.get("visual_description") or "")
     if _ref:
@@ -585,6 +602,7 @@ async def fix_code(state: SceneState) -> dict[str, Any]:
         state.get("visual_description") or "",
         state["error"] or "",
     )
+    fixer_human += cue_prompt(state.get("narration_cues", []))
     response = await llm_with_retry(
         fixer_llm(state["attempts"]),
         _fit_to_budget(
@@ -683,7 +701,9 @@ async def merge_node(state: SceneState) -> dict[str, Any]:
             from app.pipeline.video import merge_with_captions
 
             duration = await merge_with_captions(
-                state["video_path"], state["narration"], out
+                state["video_path"], state["narration"], out,
+                **({"cues": state["narration_cues"], "duration": state.get("audio_duration")}
+                   if state.get("narration_cues") else {}),
             )
     except Exception as e:  # noqa: BLE001
         # Last resort: ship the raw animation rather than losing the scene

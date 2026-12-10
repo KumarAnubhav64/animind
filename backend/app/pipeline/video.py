@@ -3,6 +3,8 @@ from pathlib import Path
 
 from moviepy import AudioFileClip, CompositeVideoClip, ImageClip, VideoFileClip
 
+from app.pipeline.pacing import NarrationCue
+
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
@@ -61,16 +63,25 @@ def _caption_image(text: str, width: int = 1280, font_size: int = 34):
     return out
 
 
-def _merge_with_captions(video_path: str, narration: str, out_path: Path) -> float:
+def _merge_with_captions(
+    video_path: str, narration: str, out_path: Path, *,
+    cues: list[NarrationCue] | None = None, duration: float | None = None,
+) -> float:
     """No-audio fallback: burn narration subtitles over the animation.
 
     The animation usually runs shorter than the narration, so we hold the last
     frame until the estimated narration ends (mirrors the audio merge behavior).
     """
     video = VideoFileClip(video_path)
-    chunks = _caption_chunks(narration)
-    total_words = sum(len(c.split()) for c in chunks)
-    est_duration = total_words / WORDS_PER_SECOND
+    spans = []
+    for cue in cues or [{"text": narration, "start": 0.0, "end": len(narration.split()) / WORDS_PER_SECOND}]:
+        start = cue["start"]
+        count = len(cue["text"].split())
+        for chunk in _caption_chunks(cue["text"]):
+            length = (cue["end"] - cue["start"]) * len(chunk.split()) / count
+            spans.append((chunk, start, length))
+            start += length
+    est_duration = duration or (spans[-1][1] + spans[-1][2] if spans else video.duration)
 
     if est_duration > video.duration:
         last_frame = video.get_frame(max(0.0, video.duration - 0.05))
@@ -84,10 +95,8 @@ def _merge_with_captions(video_path: str, narration: str, out_path: Path) -> flo
         base = video
 
     overlays = []
-    t = 0.0
-    for chunk in chunks:
-        chunk_dur = len(chunk.split()) / WORDS_PER_SECOND
-        chunk_dur = min(chunk_dur, est_duration - t)
+    for chunk, start, chunk_dur in spans:
+        chunk_dur = min(chunk_dur, est_duration - start)
         if chunk_dur <= 0.05:
             break
         img = _caption_image(chunk, width=base.size[0])
@@ -97,12 +106,11 @@ def _merge_with_captions(video_path: str, narration: str, out_path: Path) -> flo
         caption_y = max(8, base.size[1] - img.height - 24)
         clip = (
             ImageClip(np_array_from_pil(img))
-            .with_start(t)
+            .with_start(start)
             .with_duration(chunk_dur)
             .with_position(("center", caption_y))
         )
         overlays.append(clip)
-        t += chunk_dur
 
     final = CompositeVideoClip([base, *overlays]).with_duration(est_duration)
     final.write_videofile(str(out_path), codec="libx264", logger=None, fps=24)
@@ -121,8 +129,13 @@ def np_array_from_pil(img):
     return np.array(img)
 
 
-async def merge_with_captions(video_path: str, narration: str, out_path: Path) -> float:
-    return await asyncio.to_thread(_merge_with_captions, video_path, narration, out_path)
+async def merge_with_captions(
+    video_path: str, narration: str, out_path: Path, *,
+    cues: list[NarrationCue] | None = None, duration: float | None = None,
+) -> float:
+    return await asyncio.to_thread(
+        _merge_with_captions, video_path, narration, out_path, cues=cues, duration=duration,
+    )
 
 
 def _merge(video_path: str, audio_path: str, out_path: Path) -> float:

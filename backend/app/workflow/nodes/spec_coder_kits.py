@@ -6,6 +6,7 @@ from langchain_core.exceptions import OutputParserException
 from app.agents.llm import spec_llm
 from app.agents.structured import structured_call
 from app.pipeline.events import publish
+from app.pipeline.pacing import cue_prompt, pace_spec
 from app.pipeline.kits.draft import KitDraft
 from app.pipeline.spec_compiler import compile_spec
 from app.pipeline.treatment import generate_treatment, layout_preview
@@ -25,6 +26,12 @@ async def compile_kit_choice(
 ) -> tuple[SceneSpecV2, str]:
     duration = state.get("audio_duration")
     title = state.get("title") or "Diagram"
+    cues = state.get("narration_cues", [])
+    if cues:
+        request += cue_prompt(cues) + (
+            "\nYou may add a cue_order array with one cue number per kit reveal, starting "
+            "with 1 and in nondecreasing order. Omit it if the mapping is unclear."
+        )
     feedback = ""
     for _ in range(2):
         try:
@@ -32,7 +39,7 @@ async def compile_kit_choice(
                 model, [("system", system), ("human", request + feedback)], KitDraft,
                 attempts=2, project_id=state.get("project_id") or ctx.project_id, method="json_mode",
             )
-            spec = draft.to_spec(title, duration)
+            spec = pace_spec(draft.to_spec(title, duration), cues, duration)
             if issues := spec.validate_ids():
                 raise ValueError("; ".join(issues))
             return spec, compile_spec(spec, duration, mode="v2")

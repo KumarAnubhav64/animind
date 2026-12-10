@@ -7,10 +7,12 @@ collisions, no missing imports, consistent timing.
 
 import json
 import math
+import re
 import textwrap
 from pathlib import Path
 from typing import Literal
 
+from app.pipeline.pacing import TITLE_SECONDS
 from app.pipeline.renderer import LAYOUT_HELPERS_SOURCE
 from app.schemas.spec import LayoutRegion, SceneLayout, SceneSpec, SpecAction
 
@@ -165,6 +167,7 @@ class SpecCompiler:
         self.lines: list[str] = []
         self.known: set[str] = set()
         self.duration = 0.0
+        self._timed_lines: list[tuple[int, float]] | None = None
         self.slots_used: dict[str, int] = {}  # region -> placements so far
         # Approximate centers and regions of placed mobjects for label routing.
         self.boxes: dict[str, tuple[float, float]] = {}
@@ -208,6 +211,8 @@ class SpecCompiler:
         return REGIONS[_resolve_area(ref)]
 
     def emit(self, line: str, run_time: float = 0.0):
+        if self._timed_lines is not None and run_time > 0:
+            self._timed_lines.append((len(self.lines), run_time))
         self.lines.append("        " + line)
         self.duration += run_time
 
@@ -738,6 +743,29 @@ class SpecCompiler:
         """Module-level helpers emitted between the imports and the scene."""
         return LAYOUT_HELPERS_SOURCE + (TAG_HELPER_SOURCE if self.tags else "")
 
+    def _finish_paced_beat(self, start: float, end: float) -> None:
+        timed = self._timed_lines or []
+        self._timed_lines = None
+        spent = self.duration - start
+        available = max(0.0, end - start)
+        if timed and spent > available:
+            # Compress moves within the slot so later beats survive the audio cut.
+            for index, original in timed:
+                seconds = max(0.04, round(original * available / spent, 4))
+                line = self.lines[index]
+                line, changed = re.subn(
+                    r"run_time=[0-9.]+(?=[,)](?: rate_func=linear\))?$)",
+                    f"run_time={seconds:g}", line,
+                )
+                if not changed:
+                    line, changed = re.subn(r"self\.wait\([0-9.]+\)$", f"self.wait({seconds:g})", line)
+                if changed:
+                    self.lines[index] = line
+                    self.duration += seconds - original
+        hold = round(end - self.duration, 4)
+        if hold >= 0.04:
+            self.emit(f"self.wait({hold:g})  # narration hold", hold)
+
     def compile(self) -> str:
         ops = self._op_table()
         title_action = next(
@@ -753,13 +781,30 @@ class SpecCompiler:
         if self.tags:
             self.emit("self.spec_beat = 0")
         self.op_set_title(title_action)
+        ends = self.spec.beat_ends or []
+        paced = (
+            len(ends) == len(self.spec.beats)
+            and all(math.isfinite(end) and end > start
+                    for start, end in zip([TITLE_SECONDS, *ends], ends))
+        )
         for bi, beat in enumerate(self.spec.beats):
+            start = self.duration
+            if paced:
+                self._timed_lines = []
             if self.tags and bi > 0:
                 self.emit(f"self.spec_beat = {bi}")
-            for action in beat.actions:
+            actions = beat.actions
+            if paced:
+                stop = len(actions)
+                while stop and actions[stop - 1].op == "wait":
+                    stop -= 1
+                actions = actions[:stop]
+            for action in actions:
                 if action.op == "set_title":
                     continue
                 ops.get(action.op, lambda _a: None)(action)
+            if paced:
+                self._finish_paced_beat(start, ends[bi])
 
         if self.visual_count < 3:
             raise ValueError(
@@ -768,8 +813,8 @@ class SpecCompiler:
 
         # Fit total duration to the narration audio (hold final frame if short;
         # if too long the merge step truncates to the audio duration anyway)
-        if self.target and self.duration < self.target:
-            remaining = self.target - self.duration
+        remaining = round((self.target or 0.0) - self.duration, 1)
+        if remaining > 0:
             self.emit(f"self.wait({remaining:.1f})  # hold final frame for narration", remaining)
 
         body = "\n".join(self.lines) or "        pass"

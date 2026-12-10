@@ -18,6 +18,7 @@ from app.pipeline.events import publish
 from app.schemas import Storyboard
 from app.workflow.compiler import RECURSION_LIMIT, RunContext, compile_scope
 from app.workflow.registry import get_node_type
+from app.workflow.store import effective_node_param
 from app.workflow.types import NodeRunRecord, RunRecorder, Workflow
 
 logger = logging.getLogger("animind.workflow")
@@ -73,6 +74,9 @@ async def run_studio_workflow(
             "topic": topic,
             "project_id": project_id,
             "audience_level": audience_level,
+            "scene_limit": effective_node_param(
+                wf, "for_each_scene", "max_scenes", absent=get_settings().max_scenes,
+            ),
             "subject": subject,
             "research_brief": None,
             "outline": None,

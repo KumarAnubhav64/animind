@@ -395,12 +395,24 @@ def test_generate_storyboard_uses_snapshot_max_scenes_and_saves_outline(db, monk
     from app.db.repositories import project_repo, scene_repo
     from app.services.storyboard_service import generate_storyboard
 
-    StudioStubs(monkeypatch, approve_on=1, scenes=4)
+    StudioStubs(monkeypatch, approve_on=1, scenes=1)
     p = _project(workflow_snapshot=_snapshot_with(max_scenes=2))
     _run(generate_storyboard(p.id))
     scenes = scene_repo.list_for_project(p.id)
-    assert [s.title for s in scenes] == ["S0", "S1"]
+    assert [s.title for s in scenes] == ["S0"]
     assert json.loads(project_repo.get(p.id).outline_json) == {"key_ideas": ["buoyancy"]}
+
+
+def test_storyboard_over_limit_is_never_saved_as_a_truncated_video(db, monkeypatch):
+    from app.db.repositories import project_repo, scene_repo
+    from app.services.storyboard_service import generate_storyboard
+
+    StudioStubs(monkeypatch, approve_on=1, scenes=4)
+    project = _project(workflow_snapshot=_snapshot_with(max_scenes=2))
+    _run(generate_storyboard(project.id))
+    assert scene_repo.list_for_project(project.id) == []
+    assert project_repo.get(project.id).status == "failed"
+    assert "allows 2" in project_repo.get(project.id).error
 
 
 def test_regenerate_legacy_project_uses_default_snapshot(db, monkeypatch):

@@ -35,7 +35,8 @@ KITS_EXAMPLES = (
 
 
 SPEC_CODER_KITS_SYSTEM_PROMPT = f"""\
-Return one JSON object with keys "kit" and "slots". Choose one diagram that
+Return one JSON object with keys "kit" and "slots". Include "cue_order" only
+when narration cues and mapping instructions are supplied. Choose one diagram that
 explains the main claim in the narration. Preserve the relevant mechanism,
 direction, or comparison and use the narration's terms. Use explanatory
 phrases or concrete values in notes and points. The visual brief may contain

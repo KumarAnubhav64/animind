@@ -26,7 +26,7 @@ class Storyboard(BaseModel):
     title: str | None = Field(default=None, description="Title of the video")
     hook: str | None = Field(default=None, description="One-line hook shown first")
     scenes: list[ScenePlan] = Field(
-        description=f"3 to 4 scenes building up the concept",
+        min_length=1, description="Director-selected scenes in teaching order",
     )
 
 

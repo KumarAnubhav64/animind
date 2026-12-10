@@ -77,13 +77,15 @@ def test_vision_qa_skip_takes_pass_branch():
     assert n.choose_branch(merged, n.resolve_params({}), ctx(3)) == "pass"
 
 
-def test_voiceover_disabled_returns_empty_update(monkeypatch):
+def test_voiceover_disabled_provides_caption_timing(monkeypatch):
     async def boom(state):
         raise AssertionError("must not synth")
 
     monkeypatch.setattr(scene_graph, "synth_tts", boom)
     n = node("voiceover")
-    assert asyncio.run(n.run({}, {"enabled": False}, ctx())) == {}
+    result = asyncio.run(n.run({"narration": "First idea. Next idea."}, {"enabled": False}, ctx()))
+    assert result["audio_path"] is None and result["muted"]
+    assert [cue["text"] for cue in result["narration_cues"]] == ["First idea.", "Next idea."]
 
 
 def test_voiceover_enabled_calls_synth(monkeypatch):

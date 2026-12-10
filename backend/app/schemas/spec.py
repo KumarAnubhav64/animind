@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 # Area keys the compiler resolves natively; a custom region name containing
 # one of these as a substring still lands in that area's anchor box.
@@ -73,10 +74,14 @@ class SpecAction(BaseModel):
 
 class SpecBeat(BaseModel):
     description: str = Field(description="What is being said/shown in this beat")
+    narration_cue: int | None = Field(
+        default=None, description="Number of the narration cue this beat illustrates, when cues are supplied",
+    )
     actions: list[SpecAction]
 
 
 class SceneSpec(BaseModel):
+    beat_ends: SkipJsonSchema[list[float] | None] = None
     title: str
     layout: SceneLayout | None = None  # spatial blueprint (recommended)
     beats: list[SpecBeat] = Field(
