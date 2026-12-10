@@ -18,6 +18,7 @@ from app.agents.coverage import (
     is_grounded,
     revision_issues,
 )
+from app.agents.student import STUDENT_SYSTEM_PROMPT, StudentReport, grounded_doubts, student_issues, student_prompt
 from app.config import get_settings
 from app.prompts.director import (
     DIRECTOR_SYSTEM_PROMPT,
@@ -52,6 +53,7 @@ class StudioState(TypedDict):
     equation_direction: NotRequired[bool]
     topic_requirements: NotRequired[list[str] | None]
     topic_coverage: NotRequired[list[int] | None]
+    student_review: NotRequired[dict | None]
 
 
 async def research_node(state: StudioState) -> dict[str, Any]:
@@ -164,6 +166,10 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     if gaps:
         return {"approved": False, "issues": gaps, "topic_requirements": requirements,
                 "topic_coverage": [covered, len(items)]}
+    student = await _student_review(state, requirements, scenes)
+    if student["issues"]:
+        return {"approved": False, "issues": student["issues"], "topic_requirements": requirements,
+                "topic_coverage": [covered, len(items)], "student_review": student["summary"]}
     brief = f"Production scene limit: {limit}.\n"
     if requirements:
         brief += ("The topic explicitly requires these; never ask to remove or defer them, "
@@ -184,4 +190,33 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     if state.get("project_id"):
         await publish(state["project_id"], {"type": "workflow", "agent": "Producer", "node": "review", "message": "Storyboard approved for production." if report.approved else f"Storyboard needs revision: {len(report.issues)} issue(s).", "details": {"approved": report.approved, "issues": report.issues}})
     return {"approved": report.approved, "issues": report.issues,
-            "topic_requirements": requirements, "topic_coverage": [covered, len(items)]}
+            "topic_requirements": requirements, "topic_coverage": [covered, len(items)],
+            "student_review": student["summary"]}
+
+
+async def _student_review(state: StudioState, requirements: list[str], scenes: list[dict]) -> dict:
+    """Simulated learner pass. Returns revision issues and a summary for the eval."""
+    settings = get_settings()
+    if not settings.student_review_enabled or not scenes:
+        return {"issues": [], "summary": None}
+    from app.agents.llm import _groq
+
+    model = (
+        _groq(settings.student_model, 0.4, max_tokens=2048)
+        if settings.student_model else planner_llm()
+    )
+    report = await structured_call(
+        model,
+        [("system", STUDENT_SYSTEM_PROMPT.format(audience=state.get("audience_level") or "beginner")),
+         ("human", student_prompt(state.get("storyboard") or {}, requirements))],
+        StudentReport,
+        project_id=state.get("project_id"),
+    )
+    doubts = grounded_doubts(report, scenes)
+    understood = sum(item.understood for item in report.understanding)
+    summary = {"doubts": len(doubts), "raw_doubts": len(report.doubts),
+               "understood": [understood, len(report.understanding)]}
+    logger.info("student: %s grounded doubts, understood %s/%s", len(doubts), understood, len(report.understanding))
+    if state.get("project_id"):
+        await publish(state["project_id"], {"type": "workflow", "agent": "Student", "node": "student", "message": f"Student review: {len(doubts)} doubt(s), understood {understood}/{len(report.understanding)} requirements.", "details": {"doubts": [d.model_dump() for d in doubts], "understanding": [u.model_dump() for u in report.understanding]}})
+    return {"issues": student_issues(report, scenes), "summary": summary}

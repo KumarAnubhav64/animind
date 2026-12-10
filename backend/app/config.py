@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     max_narration_seconds: int = 35
 
     research_enabled: bool = True  # web-search the topic before the Writer plans
+    student_review_enabled: bool = True  # simulated learner reads the storyboard before production
+    student_model: str | None = None  # smaller model plays the student; None = planner model
     research_results_per_query: int = 4
 
     example_memory_enabled: bool = True  # inject a distilled MIT gallery card into raw codegen/Fixer

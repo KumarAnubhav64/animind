@@ -31,7 +31,7 @@ RECURSION_LIMIT = 60
 SUMMARY_KEYS = (
     "error", "qa_issues", "qa_warning", "attempts", "approved", "issues", "detail",
     "blocking", "warnings", "by_check", "layout_defects", "qa_failures", "check_results",
-    "fell_back", "spec_error", "topic_coverage",
+    "fell_back", "spec_error", "topic_coverage", "student_review",
 )
 _MAX_TEXT = 2000
 

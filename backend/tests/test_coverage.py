@@ -4,6 +4,7 @@ from app.agents import studio_graph
 from app.agents.coverage import CoverageReport, RequirementCoverage, align_requirements, coverage_prompt, is_grounded, revision_issues
 from app.schemas.equation import EquationShot, shot_camera
 from app.prompts.producer import FeasibilityReport
+from app.agents.student import Doubt, StudentReport, Understanding
 
 SCENES = [
     {"title": "Start", "narration": "We start with $100 at ten percent per year."},
@@ -68,6 +69,8 @@ def test_review_runs_producer_when_coverage_is_grounded(monkeypatch):
         seen.append(messages[-1][1])
         if schema is CoverageReport:
             return CoverageReport(requirements=[req("year one", 2, "the balance is $110")])
+        if schema is StudentReport:
+            return StudentReport()
         return FeasibilityReport(approved=True)
 
     monkeypatch.setattr(studio_graph, "structured_call", fake_call)
@@ -82,3 +85,39 @@ def test_emphasized_shot_always_zooms_in():
                                     camera="wide", emphasis=5)) == "close_up"
     assert shot_camera(EquationShot(terms=["1"], caption="c", camera="pan")) == "pan"
     assert shot_camera(EquationShot(terms=["1"], caption="c", camera="wide", emphasis=4)) == "wide"
+
+
+def test_grounded_student_doubts_go_back_to_the_director(monkeypatch):
+    calls = []
+
+    async def fake_call(model, messages, schema, **kwargs):
+        calls.append(schema)
+        if schema is CoverageReport:
+            return CoverageReport(requirements=[req("year one", 2, "the balance is $110")])
+        if schema is StudentReport:
+            return StudentReport(
+                doubts=[
+                    Doubt(scene=2, quote="so $100 times (1 plus 0.10)", question="Why add 1 to the rate?"),
+                    Doubt(scene=1, quote="words that are not in scene one", question="Invented?"),
+                ],
+                understanding=[Understanding(requirement="year one", explanation="It grows to $110.", understood=True)],
+            )
+        return FeasibilityReport(approved=True)
+
+    monkeypatch.setattr(studio_graph, "structured_call", fake_call)
+    monkeypatch.setattr(studio_graph, "planner_llm", lambda: None)
+    state = {"topic": "t", "project_id": None, "storyboard": {"scenes": SCENES}, "outline": None,
+             "audience_level": "beginner"}
+    out = asyncio.run(studio_graph.review_node(state))
+    assert out["approved"] is False
+    assert len(out["issues"]) == 1 and "Why add 1 to the rate?" in out["issues"][0]
+    assert out["student_review"] == {"doubts": 1, "raw_doubts": 2, "understood": [1, 1]}
+    assert calls == [CoverageReport, StudentReport]
+
+
+def test_unclear_requirement_is_reported():
+    from app.agents.student import student_issues
+
+    report = StudentReport(understanding=[
+        Understanding(requirement="derive the year-three formula", explanation="Not sure.", understood=False)])
+    assert "derive the year-three formula" in student_issues(report, SCENES)[0]

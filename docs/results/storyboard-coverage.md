@@ -40,3 +40,16 @@ The Director could request `close_up` shots, but it marked every shot `wide` in 
 
 - Compound interest on DeepSeek V4.1 Flash, Default and Direct code: coverage per round, blocking layout defects measured afterwards, and frame review.
 - A held-out topic set with explicit requests, to report the grounded-coverage rate with and without the check.
+
+## Simulated student review
+
+After the coverage check passes, a smaller model (GPT-6 Luna on Coarena) plays a learner at the project's audience level. It reads only the storyboard's narration and visual plan, and returns up to four doubts plus a one-sentence explanation of each frozen topic requirement. Each doubt must quote the scene that caused it; code drops doubts whose quote isn't in that scene. Grounded doubts and unexplained requirements go back to the Director as revision notes and share the Producer's revision budget. Each review records `student_review = {doubts, raw_doubts, understood: [k, n]}`.
+
+Control check on the compound-interest topic (same student model, same three requirements):
+
+| Storyboard | Grounded doubts | Requirements the student could explain |
+|---|---|---|
+| Coarena Default storyboard, 4 scenes, coverage 4/4 | 0 | 3/3 |
+| First Groq storyboard, 2 scenes, stopped at year one | 2 | 0/3 |
+
+The doubts on the weak storyboard named real gaps ("How does the earlier interest make the next year's interest $1 larger?", "How would I extend this expression to year three?"). Two storyboards are only a sanity check; a held-out set is needed before claiming the student review improves learning.
