@@ -2,7 +2,7 @@
 
 The approved design records D1–D21. This log records the choices made while implementing it.
 
-Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../results/phase3b-gate.md). Tasks 12 and 13 are pending.
+Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../results/phase3b-gate.md). The [boat replay](../../results/phase3b-boat-replay.md) isolates and retests the Kits scene workflow. Tasks 12 and 13 are pending.
 
 | Task | Decision | Reason |
 |---|---|---|
@@ -34,3 +34,13 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | 11 | Finish the scheduled baseline after Kits exceeded the fallback cap. Keep local Manim smoke frames alongside live artifacts and identify their origin in the report. | The baseline records what the provider could complete on the same settings. Diagnostic renders remain usable when a storyboard is blocked. |
 | 11 | Apply the gate when the boat exceeds one fallback scene and fails to stitch. Leave Wave 2 and the full evaluation pending. | The approved gate requires both complete videos and limits safe fallback by topic. Additional kit types would not change these observed results. |
 | 11 | Keep the raw CSVs, provider logs, database, and frames in the ignored evaluation media directory. Commit the aggregate findings and links. | The CSV error field can contain detailed provider metadata. Local artifacts preserve the evidence without adding provider diagnostics or generated media to Git. |
+
+## Boat replay changes
+
+| Decision | Reason |
+|---|---|
+| Make the Kits model return one kit name and its slot values. Build the region and staged reveals in the backend. | The original prompt exposed free-form geometry. Every blocking geometry defect in the two saved generated boat specs came from free-form objects. The normal Kits entry point now enforces the abstraction the test was intended to exercise. |
+| Use Groq JSON mode for the small response and validate the result locally against the kit's existing slot model. Drop unknown optional icons while retaining their labels. | The provider rejected a full v2 spec in the original boat test. The compact response contains no action list, generated coordinates, or required icon vocabulary. Invalid diagram content gets bounded feedback and retry. |
+| Keep compact repair on the same diagram-only contract. Allow a different public kit when the repair evidence calls for it. | A repair that needs to express a comparison can change the template without reconstructing the scene or adding free-form shapes. The internal safe kit is outside the model response contract. |
+| Track render subprocess completion directly through non-blocking child polling and keep a file-backed log. | The original third scene wrote its MP4 but the event loop missed the exit. Direct polling reaps the child and preserves the existing timeout and cancellation behavior. |
+| Replay the original three storyboard scenes. Reuse their available audio and use captions on the scenes that were muted in the original run. | This holds storyboard choices and voice inputs constant and avoids using Groq quota to regenerate unrelated planning or speech. Kit selection, layout checks, repair, rendering, and vision checks run through the production workflow. |
