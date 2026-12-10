@@ -16,6 +16,10 @@ Same house style as the v1 `SpecCompiler`, with three differences (design
   beat starts with `self.spec_beat = i` (see `TAG_HELPER_SOURCE`).
 """
 
+import logging
+
+from app.pipeline.kits.emitter import KIT_HELPERS_SOURCE, KitEmitter
+from app.pipeline.kits.registry import icon_issues, parse_slots
 from app.pipeline.renderer import LAYOUT_HELPERS_SOURCE
 from app.pipeline.spec_compiler import (
     ASSETS_DIR,
@@ -50,6 +54,8 @@ _ANCHOR_GETTERS = {
 _CONNECTOR_CLASSES = {"arrow": "Arrow", "line": "Line", "double": "DoubleArrow"}
 _RELATION_DIRS = {"above": "UP", "below": "DOWN", "left": "LEFT", "right": "RIGHT"}
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_FILL_OPACITY = 0.85
 # `_fit` limits for text/equations placed with an explicit `at`: the content
 # band is 13.5 x 4.7 (x in [-6.75, 6.75], y in [-2.5, 2.2]).
@@ -65,6 +71,7 @@ class SpecCompilerV2(SpecCompiler):
         if not isinstance(spec, SceneSpecV2):
             spec = SceneSpecV2.model_validate(spec.model_dump(by_alias=True))
         super().__init__(spec, target_duration, tags=True)
+        self.kit_reveals = {}
         self.group_members: dict[str, list[str]] = {}  # group id -> member ids
 
     def _all_targets(self) -> list[str]:
@@ -80,10 +87,12 @@ class SpecCompilerV2(SpecCompiler):
     def _op_table(self) -> dict:
         ops = super()._op_table()
         ops["add_group"] = self.op_add_group
+        ops.update(use_kit=self.op_use_kit, reveal=self.op_reveal)
         return ops
 
     def _prelude(self) -> str:
-        return LAYOUT_HELPERS_SOURCE + TAG_HELPER_SOURCE + "\n\n" + FACE_HELPER_SOURCE
+        prelude = LAYOUT_HELPERS_SOURCE + TAG_HELPER_SOURCE + "\n\n" + FACE_HELPER_SOURCE
+        return prelude + KIT_HELPERS_SOURCE if self.kit_reveals else prelude
 
     def _xy(self, a: SpecActionV2) -> tuple[float, float]:
         """Exact position: `at` as given, else the region slot (resolved once)."""
@@ -144,6 +153,63 @@ class SpecCompilerV2(SpecCompiler):
         self._anim_line(a, var)
 
     # ---------------------------------------------------------------- ops
+
+    def op_use_kit(self, a: SpecActionV2):
+        if not a.id:
+            raise ValueError("use_kit requires an id")
+        parsed = parse_slots(a, check_icons=False)
+        if isinstance(parsed, list):
+            raise ValueError("; ".join(parsed))
+        kit, slots = parsed
+        for issue in icon_issues(slots):
+            logger.warning("kit %s: %s", a.id, issue)
+        region_ref = (a.region or "full").strip().lower()
+        if self.spec.layout:
+            region_ref = next((r.area for r in self.spec.layout.regions
+                               if r.name.strip().lower() == region_ref), region_ref)
+        region = region_ref if region_ref in {"left", "right"} else "full"
+        outline = kit.outline(a.id, slots)
+        out = KitEmitter(self)
+        kit.emit(a.id, slots, region, out)
+        group = _var(a.id)
+        self.emit(f"_kit_fit(VGroup({', '.join(out.roots)}), {region!r})")
+        self.emit(f"{group} = VGroup()")
+        self._tag(group, a.id, "group")
+        self.kit_reveals[a.id] = (outline, set())
+        self.group_members[a.id] = [child.id for child in outline.children]
+        for obj_id in [a.id, *self.group_members[a.id]]:
+            self.boxes[obj_id] = ({"left": -3.3, "right": 3.3}.get(region, 0), -0.15)
+            self.regions[obj_id] = region
+            self.known.add(obj_id)
+        self.visual_count += max(3, len(outline.items))
+        self._reveal_kit(a.id, a.items)
+
+    def _reveal_kit(self, kit_id, items):
+        if kit_id not in self.kit_reveals or kit_id not in self.known:
+            return
+        outline, shown = self.kit_reveals[kit_id]
+        kinds = {child.id: child.kind for child in outline.children}
+        for item in outline.select_items(items):
+            if item in shown:
+                continue
+            children = outline.item_children[item]
+            anims = []
+            roots = []
+            for child in children:
+                kind = kinds[child]
+                if child.endswith((".label", ".icon")) and child.rsplit(".", 1)[0] in children:
+                    if kinds[child.rsplit(".", 1)[0]] == "kit_tile":
+                        continue  # The tile animates its own label and icon.
+                var = _var(child)
+                anims.append(f"{'Create' if kind == 'connector' else 'FadeIn'}({var})")
+                roots.append(var)
+            group = _var(kit_id)
+            self.emit(f"self.play({', '.join(anims)}, run_time=0.8)", 0.8)
+            self.emit(f"self.add({group}.add({', '.join(roots)}))")
+            shown.add(item)
+
+    def op_reveal(self, a: SpecActionV2):
+        self._reveal_kit(a.target, a.items)
 
     def op_add_text(self, a: SpecActionV2):
         if not a.id or a.text is None:

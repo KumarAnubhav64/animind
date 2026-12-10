@@ -62,3 +62,18 @@ class Kit(ABC):
 
     @abstractmethod
     def emit(self, kit_id: str, slots: BaseModel, region: str, out: KitEmitter) -> None: ...
+
+
+def add_tile(outline: KitOutline, child_id: str, path: str, icon: str | None,
+             label_field: str = "label") -> None:
+    from app.pipeline.icons import resolve_icon
+
+    outline.children.extend([
+        ChildSpec(child_id, "kit_tile", path),
+        ChildSpec(f"{child_id}.label", "label", f"{path}.{label_field}"),
+    ])
+    outline.label_target[f"{child_id}.label"] = child_id
+    if resolve_icon(icon):
+        icon_id = f"{child_id}.icon"
+        outline.children.append(ChildSpec(icon_id, "asset", f"{path}.icon"))
+        outline.label_target[icon_id] = child_id
