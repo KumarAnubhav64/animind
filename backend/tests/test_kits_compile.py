@@ -48,7 +48,7 @@ async def probe_kit(spec, tmp_path):
     assert probe.tagged
     ids = {o.id for o in probe.snapshots[-1].objects if o.visible}
     assert {part.id for part in outline.children} <= ids
-    defects = check_layout(probe, relations)
+    defects = check_layout(probe, relations, check_unlabelled=True)
     assert not [defect for defect in defects if defect.severity == "blocking"], defects
     return defects
 

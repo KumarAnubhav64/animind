@@ -44,7 +44,7 @@ class Relations(BaseModel):
 class Defect(BaseModel):
     check: Literal[
         "overlap", "out_of_frame", "clearance", "text_size", "contrast",
-        "empty_frame", "coverage",
+        "empty_frame", "coverage", "unlabelled_object",
     ]
     severity: Literal["blocking", "warning"]
     object_ids: list[str]
@@ -323,7 +323,33 @@ def _is_present(o: ObjBox | None) -> bool:
                 or o.y1 < -FRAME_HALF_H or o.y0 > FRAME_HALF_H)
 
 
-def check_layout(probe: ProbeResult, relations: Relations) -> list[Defect]:
+def _unlabelled(snapshot: Snapshot, relations: Relations):
+    objects = [obj for obj in snapshot.objects if obj.visible]
+    by_id = {obj.id: obj for obj in objects}
+    texts = [obj for obj in objects if obj.kind in TEXT_KINDS]
+    labelled = {relations.label_target[obj.id] for obj in texts if obj.id in relations.label_target}
+    for obj in objects:
+        if obj.id in labelled or obj.id in relations.decor:
+            continue
+        if obj.kind not in {"shape", "kit_tile", "asset"}:
+            continue
+        if obj.kind == "shape" and obj.fill_opacity <= 0:
+            continue
+        # Kit icons share the visible labelled tile. An unrendered label cannot
+        # satisfy the check, even if a corresponding action exists in the spec.
+        host = by_id.get(relations.label_target.get(obj.id))
+        if obj.kind == "asset" and host and host.kind == "kit_tile" and host.id in labelled:
+            continue
+        if not any(
+            obj.x0 <= text.x0 <= text.x1 <= obj.x1 and obj.y0 <= text.y0 <= text.y1 <= obj.y1
+            for text in texts if text.kind != "title"
+        ):
+            yield obj.id
+
+
+def check_layout(
+    probe: ProbeResult, relations: Relations, check_unlabelled: bool = False,
+) -> list[Defect]:
     pairs = _exempt_pairs(relations)
     best: dict[tuple, tuple[float, Defect]] = {}
     order: list[tuple] = []
@@ -345,6 +371,10 @@ def check_layout(probe: ProbeResult, relations: Relations) -> list[Defect]:
             record(check, ids, sev, detail, sugg, snap.beat, rank)
 
     for beat, snap in last_by_beat.items():
+        if check_unlabelled:
+            for oid in _unlabelled(snap, relations):
+                record("unlabelled_object", [oid], "blocking", f"{oid} has no visible label",
+                       None, beat, 0.0)
         adds = relations.beat_adds.get(beat, [])
         removed = set(relations.beat_removes.get(beat, []))
         by_id = {o.id: o for o in snap.objects}

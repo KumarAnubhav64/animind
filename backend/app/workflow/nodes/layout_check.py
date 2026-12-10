@@ -26,7 +26,9 @@ def _coverage_error(detail: str) -> list[Defect]:
     return [Defect(check="coverage", severity="blocking", object_ids=[], detail=detail)]
 
 
-async def _measure(code: str, spec: SceneSpecV2, ctx: NodeContext) -> list[Defect]:
+async def _measure(
+    code: str, spec: SceneSpecV2, ctx: NodeContext, *, check_unlabelled: bool = False,
+) -> list[Defect]:
     try:
         directory = _probe_dir(ctx)
         if directory is None:
@@ -36,7 +38,7 @@ async def _measure(code: str, spec: SceneSpecV2, ctx: NodeContext) -> list[Defec
             probe = await probe_scene(code, directory)
     except (ProbeError, OSError) as exc:
         return _coverage_error(f"probe failed: {exc}")
-    return check_layout(probe, relations_from_spec(spec))
+    return check_layout(probe, relations_from_spec(spec), check_unlabelled=check_unlabelled)
 
 
 @register
@@ -51,7 +53,10 @@ class LayoutCheckNode(NodeType):
     produces = ("layout_defects", "best_spec_json", "best_layout_score")
     branches = ("ok", "defects", "gave_up")
     loop_limits = {"defects": "max_attempts"}
-    params = (ParamSpec(name="max_attempts", type="int", default=4, label="Max attempts", min=1, max=8),)
+    params = (
+        ParamSpec(name="max_attempts", type="int", default=4, label="Max attempts", min=1, max=8),
+        ParamSpec(name="check_unlabelled", type="bool", default=False, label="Require object labels"),
+    )
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
         spec_json = state.get("spec_json")
@@ -64,7 +69,8 @@ class LayoutCheckNode(NodeType):
         except ValidationError:
             defects = _coverage_error("layout check could not read the scene spec")
         else:
-            defects = await _measure(state.get("code") or "", spec, ctx)
+            measurement_options = {"check_unlabelled": True} if params.get("check_unlabelled") else {}
+            defects = await _measure(state.get("code") or "", spec, ctx, **measurement_options)
             best = keep_best_layout(state, spec_json, layout_score(defects))
 
         serialized = [defect.model_dump() for defect in defects]
