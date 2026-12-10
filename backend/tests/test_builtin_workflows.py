@@ -39,7 +39,7 @@ def _assert_shared_studio(workflow):
 
 def test_quality_v2_validates():
     workflow = _builtin("quality_v2.json")
-    assert (workflow.name, workflow.version) == ("Quality v2", 1)
+    assert (workflow.name, workflow.version) == ("Quality v2", 2)
     assert validate_workflow(workflow) == []
     _assert_shared_studio(workflow)
 
