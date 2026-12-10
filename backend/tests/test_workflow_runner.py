@@ -294,6 +294,12 @@ def test_events_keep_legacy_node_names_and_add_graph_node_id(db, monkeypatch):
     by_node = [(e["graph_node_id"], e["visit"], e["branch"], e["agent"]) for e in wf_events]
     assert by_node[0] == ("voiceover", 1, "next", "Voice Artist")
     assert by_node[3] == ("render", 1, "ok", "Renderer")
+
+    lifecycle = [e for e in history(p.id) if e["type"] == "node_run"]
+    assert {e["run_id"] for e in lifecycle} == {lifecycle[0]["run_id"]}
+    assert [(e["visit"], e["status"]) for e in lifecycle if e["graph_node_id"] == "render"] == [
+        (1, "running"), (1, "done"), (2, "running"), (2, "done"),
+    ]
     assert by_node[5] == ("vision_qa", 1, "reject", "Vision Critic")
     assert by_node[6] == ("fixer", 1, "next", "Fixer")
     assert by_node[7] == ("render", 2, "ok", "Renderer")

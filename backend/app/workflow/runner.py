@@ -14,14 +14,18 @@ from app.agents.scene_graph import SceneResult, _as_result, scene_dir
 from app.config import get_settings
 from app.db.models import Scene
 from app.db.repositories import node_run_repo
+from app.pipeline.events import publish
 from app.schemas import Storyboard
 from app.workflow.compiler import RECURSION_LIMIT, RunContext, compile_scope
+from app.workflow.registry import get_node_type
 from app.workflow.types import NodeRunRecord, RunRecorder, Workflow
 
 logger = logging.getLogger("animind.workflow")
 
 
-def db_recorder(project_id: str, scene_id: str | None, run_id: str | None = None) -> RunRecorder:
+def db_recorder(
+    project_id: str, scene_id: str | None, run_id: str | None = None, *, scene_idx: int | None = None,
+) -> RunRecorder:
     """Recorder writing ``node_runs``: ``running`` opens a row keyed by
     (graph_node_id, visit); the next record for that key closes it."""
     open_rows: dict[tuple[str, int], str] = {}
@@ -32,14 +36,29 @@ def db_recorder(project_id: str, scene_id: str | None, run_id: str | None = None
         try:
             if rec.status == "running":
                 open_rows[key] = node_run_repo.start(rec)
-                return
-            row_id = open_rows.pop(key, None)
-            if row_id is None:
-                node_run_repo.start(rec)
             else:
-                node_run_repo.finish(row_id, rec)
+                row_id = open_rows.pop(key, None)
+                if row_id is None:
+                    node_run_repo.start(rec)
+                else:
+                    node_run_repo.finish(row_id, rec)
         except Exception:  # noqa: BLE001 - run records must never break production
             logger.warning("could not record node run %s#%s", rec.graph_node_id, rec.visit, exc_info=True)
+        if run_id is not None:
+            node = get_node_type(rec.node_type)
+            await publish(project_id, {
+                "type": "node_run",
+                "agent": node.agent_label or node.label,
+                "graph_node_id": rec.graph_node_id,
+                "scene_id": scene_id,
+                "scene_idx": scene_idx,
+                "run_id": run_id,
+                "visit": rec.visit,
+                "status": rec.status,
+                "branch": rec.branch,
+                "started_at": rec.started_at.replace(tzinfo=None).isoformat(),
+                "message": f"{node.label} {rec.status}",
+            })
 
     return record
 
@@ -86,7 +105,9 @@ async def run_scene_workflow(
         scene_id=scene_id,
         workdir=scene_dir(get_settings().media_dir, project_id, scene_id),
     )
-    graph = compile_scope(wf, "scene", ctx, recorder=db_recorder(project_id, scene_id, uuid4().hex))
+    graph = compile_scope(
+        wf, "scene", ctx, recorder=db_recorder(project_id, scene_id, uuid4().hex, scene_idx=scene.idx),
+    )
     initial = {
         "project_id": project_id,
         "scene_id": scene_id,
