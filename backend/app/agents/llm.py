@@ -1,6 +1,7 @@
 import os
 import time
 import random
+import re
 import asyncio
 import itertools
 import logging
@@ -106,7 +107,9 @@ def _sync_gate() -> threading.BoundedSemaphore:
 _QUOTA_MARKERS = ("insufficient_quota", "used up", "daily", "per day", "quota", "credits",
                   "no active plan", "wallet balance", "free-tier allowance", "free tier")
 _DEAD_PROVIDERS: dict[str, float] = {}
-_QUOTA_COOLDOWN_SECONDS = 3600.0
+_DEFAULT_COOLDOWN_SECONDS = 300.0  # no stated reset: re-check soon, in case the block was a mistake
+_MAX_COOLDOWN_SECONDS = 6 * 3600.0
+_RESET_IN = re.compile(r"\bin\s+(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*min)?", re.IGNORECASE)
 _TRANSIENT_ATTEMPTS = 8
 
 
@@ -125,6 +128,19 @@ def _transient(error: Exception) -> bool:
     if status is None:
         return "timeout" in type(error).__name__.lower() or "connection" in type(error).__name__.lower()
     return status in (408, 409, 429, 500, 502, 503, 504)
+
+
+def _cooldown_seconds(error: Exception) -> float:
+    """How long to skip a provider: its own stated reset time, else a short default."""
+    for match in _RESET_IN.finditer(str(error)):
+        hours, minutes = match.groups()
+        if hours or minutes:
+            return min(_MAX_COOLDOWN_SECONDS, (int(hours or 0) * 60 + int(minutes or 0)) * 60.0)
+    return _DEFAULT_COOLDOWN_SECONDS
+
+
+class _QuotaExhausted(Exception):
+    pass
 
 
 def _provider_alive(base_url: str) -> bool:
@@ -172,24 +188,38 @@ class GatedChatOpenAI(ChatOpenAI):
                 yield entry["base_url"], client
 
     async def _agenerate(self, *args, **kw):
-        last_error: Exception | None = None
-        for base_url, client in self._chain():
-            if not _provider_alive(base_url):
-                continue
-            for attempt in range(_TRANSIENT_ATTEMPTS):
-                try:
-                    async with _async_gate():
-                        return await ChatOpenAI._agenerate(client, *args, **kw)
-                except Exception as error:  # noqa: BLE001
-                    last_error = error
-                    if _quota_exhausted(error):
-                        _DEAD_PROVIDERS[base_url] = time.monotonic() + _QUOTA_COOLDOWN_SECONDS
-                        logger.warning("LLM provider %s quota exhausted; failing over: %s", base_url, str(error)[:160])
-                        break
-                    if not _transient(error) or attempt == _TRANSIENT_ATTEMPTS - 1:
-                        raise
-                    await asyncio.sleep(min(30.0, 2.0 * 2 ** attempt) + random.uniform(0, 1))
-        raise last_error or RuntimeError("No LLM provider is available; every configured quota is used up")
+        chain = list(self._chain())
+        # Blocked providers go last rather than being dropped: a block can be a
+        # misread rate limit, or the quota may have reset since. Trying them once
+        # more costs one request and avoids failing while a provider would answer.
+        ordered = [c for c in chain if _provider_alive(c[0])] + [c for c in chain if not _provider_alive(c[0])]
+        failures: list[str] = []
+        for base_url, client in ordered:
+            try:
+                return await self._call(base_url, client, *args, **kw)
+            except _QuotaExhausted as error:
+                failures.append(f"{base_url}: {error}")
+        raise RuntimeError("No LLM provider is available; every configured quota is used up. "
+                           + " | ".join(failures))
+
+    async def _call(self, base_url: str, client: ChatOpenAI, *args, **kw):
+        for attempt in range(_TRANSIENT_ATTEMPTS):
+            try:
+                async with _async_gate():
+                    result = await ChatOpenAI._agenerate(client, *args, **kw)
+                _DEAD_PROVIDERS.pop(base_url, None)
+                return result
+            except Exception as error:  # noqa: BLE001
+                if _quota_exhausted(error):
+                    cooldown = _cooldown_seconds(error)
+                    _DEAD_PROVIDERS[base_url] = time.monotonic() + cooldown
+                    logger.warning("LLM provider %s quota exhausted (skipping %.0f min); failing over: %s",
+                                   base_url, cooldown / 60, str(error)[:200])
+                    raise _QuotaExhausted(str(error)[:300]) from error
+                if not _transient(error) or attempt == _TRANSIENT_ATTEMPTS - 1:
+                    raise
+                await asyncio.sleep(min(30.0, 2.0 * 2 ** attempt) + random.uniform(0, 1))
+        raise AssertionError("unreachable")
 
     def _generate(self, *args, **kw):
         with _sync_gate():
