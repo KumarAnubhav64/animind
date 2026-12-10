@@ -1,7 +1,7 @@
 """Side-by-side labelled columns."""
 from pydantic import Field
 
-from .base import ChildSpec, IconName, Kit, KitLabel, KitNote, KitOutline, SlotsModel, add_tile
+from .base import ChildSpec, IconName, Kit, KitCue, KitLabel, KitNote, KitOutline, SlotsModel, add_tile
 from .registry import register_kit
 
 
@@ -26,6 +26,7 @@ class Comparison(Kit):
         outline = KitOutline(items=["left", "right"])
         for side in outline.items:
             column = getattr(slots, side)
+            outline.cues[side] = KitCue(f"Explain {column.title}", 0.85, 5.0)
             child = f"{kit_id}.{side}"
             start = len(outline.children)
             add_tile(outline, child, side, column.icon, "title")
@@ -42,6 +43,7 @@ class Comparison(Kit):
             outline.items.append("verdict")
             outline.children.append(ChildSpec(verdict, "text", "verdict"))
             outline.item_children["verdict"] = [verdict]
+            outline.cues["verdict"] = KitCue("Hold on the takeaway", 0.75, 4.0)
         outline.checks.append((
             f"{slots.left.title} and {slots.right.title} are compared side by side.",
             [f"{kit_id}.left", f"{kit_id}.right"],

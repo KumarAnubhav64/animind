@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .base import ChildSpec, Kit, KitLabel, KitOutline, SlotsModel, add_tile
+from .base import ChildSpec, Kit, KitCue, KitLabel, KitOutline, SlotsModel, add_tile
 from .labelled_diagram import Centre
 from .registry import register_kit
 
@@ -35,6 +35,7 @@ class ForceDiagram(Kit):
     def outline(self, kit_id, slots):
         body = f"{kit_id}.body"
         outline = KitOutline(items=["body"])
+        outline.cues["body"] = KitCue(f"Introduce {slots.body.label}", 0.85, 4.0)
         add_tile(outline, body, "body", slots.body.icon)
         if slots.ground:
             outline.children.append(ChildSpec(f"{kit_id}.ground", "decor", "ground"))
@@ -58,6 +59,7 @@ class ForceDiagram(Kit):
             outline.children.extend([ChildSpec(arrow, "connector", path),
                                      ChildSpec(label, "label", f"{path}.label")])
             outline.item_children[item] = [arrow, label]
+            outline.cues[item] = KitCue(f"Show {force.label} acting {force.direction}", 1.1, 4.5)
             outline.connector_ends[arrow] = (body, label)
             if slots.fluid:
                 outline.overlap_pairs.extend((f"{kit_id}.fluid", child) for child in (arrow, label))

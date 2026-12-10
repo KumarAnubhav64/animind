@@ -19,3 +19,21 @@ The pressure scene passed its vision relevance check on the first render. The pr
 - [Force diagram frames](../../backend/media/phase3b-boat-force-plot/media/eadc46ae4325/scenes/986931e011d1/runs/vision_checks-1-frames/contact_sheet.jpg)
 - [Full contact sheet](../../backend/media/phase3b-boat-force-plot/contact-sheet.jpg)
 - [Scene metrics](../../backend/media/phase3b-boat-force-plot/eval.csv)
+
+## Paced replay
+
+The paced replay reused the three accepted visual specs and authored one narration cue per reveal. Each cue begins after its visual transition. Its measured audio length sets the hold, with a short pause between cues and a longer pause at scene endings. The final video is 1 minute 51 seconds.
+
+| Starts at | Scene | Beats |
+|---:|---|---:|
+| 0:00 | Pressure grows with depth | 5 |
+| 0:47 | Buoyant force from displaced water | 3 |
+| 1:19 | Density, shape, and Archimedes' principle | 3 |
+
+The first two chapters use Groq narration. The final comparison uses local narration after Groq's speech quota was reached. All three rendered scenes passed the blocking geometry checks, and the stitched video decodes fully. The targeted kit suite passed 44 tests.
+
+In normal production the Writer supplies the teaching ideas and target duration. The Director is prompted to group them into three or four scenes, the Producer reviews the storyboard, and the service applies the workflow's scene cap. This storyboard grouped four ideas into three chapters. Plot, force diagram, and comparison beats are timed within those chapters. Typical generated drafts use each kit's preferred animation and reading times and shorten the holds to fit the narration budget. This replay used measured audio for each cue.
+
+- [Paced boat video](../../backend/media/phase3b-boat-paced/boat-paced.mp4)
+- [One frame per beat](../../backend/media/phase3b-boat-paced/beat-sheet.jpg)
+- [Cue timings](../../backend/media/phase3b-boat-paced/timing.json)

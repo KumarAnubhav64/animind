@@ -68,3 +68,17 @@ def test_visual_pressure_increases_and_equal_forces_have_equal_lengths(tmp_path)
     up, down = objects["k1.force1"], objects["k1.force2"]
     assert up.y1 > objects["k1.body"].y1 and down.y0 < objects["k1.body"].y0
     assert up.y1 - up.y0 == pytest.approx(down.y1 - down.y0, abs=0.03)
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("plot", ["Introduce both axes", "Draw Water pressure", "Read 9.8 kPa", "Read 29.4 kPa"]),
+    ("force_diagram", ["Introduce Floating boat", "Show Buoyant force acting up", "Show Weight acting down"]),
+    ("comparison", ["Explain AC", "Explain DC"]),
+])
+def test_boat_kits_generate_named_beats_and_reading_holds(name, expected):
+    from app.pipeline.kits.draft import KitDraft
+
+    draft = next(example for example in KITS_EXAMPLES if example["kit"] == name)
+    spec = KitDraft.model_validate(draft).to_spec("Example", 30)
+    assert [beat.description for beat in spec.beats] == expected
+    assert all(beat.actions[-1].op == "wait" for beat in spec.beats)

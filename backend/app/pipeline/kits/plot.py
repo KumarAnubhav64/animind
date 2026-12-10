@@ -6,7 +6,7 @@ from typing import Annotated, Callable
 
 from pydantic import Field, FiniteFloat, model_validator
 
-from .base import ChildSpec, Kit, KitLabel, KitOutline, SlotsModel
+from .base import ChildSpec, Kit, KitCue, KitLabel, KitOutline, SlotsModel
 from .registry import register_kit
 
 
@@ -127,10 +127,11 @@ class Plot(Kit):
             ChildSpec(f"{kit_id}.x_label", "label", "x_label"),
             ChildSpec(f"{kit_id}.y_label", "label", "y_label"),
         ])
+        outline.cues["axes"] = KitCue("Introduce both axes", 0.85, 4.0)
         outline.item_children["axes"] = [child.id for child in outline.children]
         outline.label_target.update({f"{kit_id}.{axis}_label": axes for axis in ("x", "y")})
         curves = []
-        for index, _ in enumerate(slots.curves, 1):
+        for index, curve in enumerate(slots.curves, 1):
             item = f"curve{index}"
             line, label = f"{kit_id}.{item}", f"{kit_id}.{item}.label"
             outline.items.append(item)
@@ -138,16 +139,18 @@ class Plot(Kit):
                                      ChildSpec(label, "label", f"curves[{index - 1}].label")])
             outline.item_children[item] = [line, label]
             outline.label_target[label] = line
+            outline.cues[item] = KitCue(f"Draw {curve.label}", 1.35, 4.5)
             outline.overlap_pairs.append((axes, line))
             curves.append(line)
         outline.overlap_pairs.extend(combinations(curves, 2))
-        for index, _ in enumerate(slots.marks, 1):
+        for index, point in enumerate(slots.marks, 1):
             item = f"mark{index}"
             mark, label = f"{kit_id}.{item}", f"{kit_id}.{item}.label"
             outline.items.append(item)
             outline.children.extend([ChildSpec(mark, "shape", f"marks[{index - 1}].x"),
                                      ChildSpec(label, "label", f"marks[{index - 1}].label")])
             outline.item_children[item] = [mark, label]
+            outline.cues[item] = KitCue(f"Read {point.label}", 0.65, 3.2)
             outline.label_target[label] = mark
             outline.overlap_pairs.extend((child, parent) for child in (mark, label)
                                          for parent in [axes, *curves])

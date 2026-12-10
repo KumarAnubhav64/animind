@@ -72,3 +72,11 @@ Tasks 1–10 are implemented. Task 11 completed with a failed [live gate](../../
 | Give each search step four visual beats for the range, midpoint, comparison, and decision. Keep all three rows aligned and turn the match outline green only after the final decision. | The prior video revealed an entire decision at once. Separating the events gives each comparison time to register while keeping the original worked example. |
 | Store guided pacing explicitly in new binary-search specs. Saved compact specs still render as before. Use compact pacing for a newly generated clip when its narration is shorter than the guided animation itself. | Original MP4s and specs remain reproducible. A short voiceover can still include the final search result instead of cutting it off. |
 | Generate one spoken cue per visual beat for this export. Use each WAV segment’s measured duration to hold the frame and add a short pause before the next cue. | The animation advances after the spoken explanation, with extra time after a discard and the final match. The replay uses the saved numbers and target. |
+
+## Paced boat replay
+
+| Decision | Reason |
+|---|---|
+| Reuse the three accepted boat specs and add named pacing cues to the plot, force diagram, and comparison kits. | The prior replay already verified the three visual explanations. Reusing them makes it possible to isolate the pacing change. |
+| Give the axes, curve, and each pressure marker separate cues. Reveal buoyancy and weight separately. Reveal each hull comparison column before the takeaway. | Each detail appears with the phrase that explains it. The curve has a longer draw time than a point marker, and the reveal stays on screen through the spoken cue. |
+| Time this export from the measured WAV lengths and leave a short pause between cues and a longer hold at each scene end. Use local speech for the hull scene after the provider declined its audio requests. | The three videos can be stitched with narration in every scene. The last chapter uses a different voice because the Groq speech quota ran out. |
