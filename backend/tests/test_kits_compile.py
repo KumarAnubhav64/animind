@@ -4,7 +4,7 @@ import pytest
 
 from app.pipeline.geometry_probe import probe_scene
 from app.pipeline.kits.registry import kit_outline
-from app.pipeline.layout_checks import Relations, check_layout
+from app.pipeline.layout_checks import check_layout, relations_from_spec
 from app.pipeline.spec_compiler import compile_spec
 from app.schemas.spec import SceneSpecV2
 
@@ -43,10 +43,7 @@ def test_unknown_icon_still_compiles_as_labelled_tile():
 
 async def probe_kit(spec, tmp_path):
     outline = kit_outline(spec.beats[0].actions[0])
-    relations = Relations(
-        label_target=outline.label_target, connector_ends=outline.connector_ends,
-        group_children={"k1": [part.id for part in outline.children]},
-    )
+    relations = relations_from_spec(spec)
     probe = await probe_scene(compile_spec(spec, mode="v2"), tmp_path)
     assert probe.tagged
     ids = {o.id for o in probe.snapshots[-1].objects if o.visible}

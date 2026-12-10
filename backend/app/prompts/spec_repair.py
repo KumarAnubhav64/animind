@@ -4,6 +4,7 @@ import json
 
 from pydantic import BaseModel, Field
 
+from app.pipeline.kits.registry import kit_slot_path
 from app.schemas.spec import SceneSpecV2
 
 
@@ -38,9 +39,13 @@ def spec_repair_user_prompt(
     trigger: str,
     evidence: list[dict],
 ) -> str:
+    annotated = []
+    for defect in evidence:
+        paths = [path for oid in defect.get("object_ids", ()) if (path := kit_slot_path(spec, oid))]
+        annotated.append({**defect, "kit_slots": paths} if paths else defect)
     return (
         f"Repair trigger: {trigger}\n"
-        f"Repair evidence: {json.dumps(evidence, ensure_ascii=False)}\n\n"
+        f"Repair evidence: {json.dumps(annotated, ensure_ascii=False)}\n\n"
         f"Narration: {narration}\n"
         f"Visual intent: {visual_description}\n\n"
         f"Current spec: {spec.model_dump_json(by_alias=True, exclude_none=True)}\n\n"

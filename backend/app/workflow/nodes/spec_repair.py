@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
-from app.pipeline.layout_checks import relations_from_spec
+from app.pipeline.layout_checks import top_level_ids
 from app.pipeline.spec_compiler import compile_spec
 from app.prompts.spec_repair import SPEC_REPAIR_SYSTEM_PROMPT, SpecRepair, spec_repair_user_prompt
 from app.schemas.spec import SceneSpecV2
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _object_ids(spec: SceneSpecV2) -> set[str]:
-    return {object_id for ids in relations_from_spec(spec).beat_adds.values() for object_id in ids}
+    return top_level_ids(spec)
 
 
 @register
@@ -56,6 +56,10 @@ class SpecRepairNode(NodeType):
         named_ids = {object_id for issue in evidence for object_id in issue.get("object_ids", [])}
         protected_ids = _object_ids(current) - named_ids
         system = prompt_override("spec_repair", SPEC_REPAIR_SYSTEM_PROMPT)
+        if any(action.op == "use_kit" for beat in current.beats for action in beat.actions):
+            system += ("\nTo fix a defect on a kit part, edit that kit's slots. "
+                       "You may add or remove slot items, and may remove the whole kit only "
+                       "if the evidence names its kit id.")
         human = spec_repair_user_prompt(
             current, state.get("narration") or "", state.get("visual_description") or "",
             trigger, evidence,

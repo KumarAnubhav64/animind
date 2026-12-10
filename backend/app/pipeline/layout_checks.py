@@ -12,7 +12,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.pipeline.geometry_probe import ObjBox, ProbeResult, Snapshot
-from app.schemas.spec import SceneSpec
+from app.pipeline.kits.base import KitOutline
+from app.pipeline.kits.registry import kit_outline
+from app.schemas.spec import SceneSpec, SpecActionV2
 
 SAFE_X0, SAFE_X1 = -6.75, 6.75
 SAFE_Y0, SAFE_Y1 = -2.5, 2.2
@@ -35,6 +37,8 @@ class Relations(BaseModel):
     container_of: dict[str, str] = Field(default_factory=dict)  # container box id -> group id
     beat_adds: dict[int, list[str]] = Field(default_factory=dict)
     beat_removes: dict[int, list[str]] = Field(default_factory=dict)
+    decor: set[str] = Field(default_factory=set)
+    kit_ids: set[str] = Field(default_factory=set)
 
 
 class Defect(BaseModel):
@@ -54,12 +58,32 @@ def relations_from_spec(spec: SceneSpec) -> Relations:
     the probe's ``spec_beat``. Curves are recorded in ``label_target`` against
     their axes so a curve drawn on its axes is exempt from overlap."""
     rel = Relations()
+    kits: dict[str, tuple[KitOutline, set[str]]] = {}
     for bi, beat in enumerate(spec.beats):
         adds: list[str] = []
         removes: list[str] = []
         for action in beat.actions:
             op = action.op
             aid = action.id
+            if aid and getattr(action, "role", None) == "decor":
+                rel.decor.add(aid)
+            if isinstance(action, SpecActionV2) and op in {"use_kit", "reveal"}:
+                kit_id = aid if op == "use_kit" else action.target
+                if op == "use_kit" and kit_id and (outline := kit_outline(action)):
+                    kits[kit_id] = (outline, set())
+                    rel.kit_ids.add(kit_id)
+                    rel.label_target.update(outline.label_target)
+                    rel.connector_ends.update(outline.connector_ends)
+                    rel.group_children[kit_id] = [child.id for child in outline.children]
+                    rel.decor.update(child.id for child in outline.children if child.kind == "decor")
+                if kit_id in kits:
+                    outline, shown = kits[kit_id]
+                    for item in outline.select_items(action.items):
+                        if item not in shown:
+                            if not shown:
+                                adds.append(kit_id)
+                            adds.extend(outline.item_children[item])
+                            shown.add(item)
             if op.startswith("add_") and aid:
                 adds.append(aid)
             if op == "label" and aid:
@@ -82,15 +106,28 @@ def relations_from_spec(spec: SceneSpec) -> Relations:
                 ref = action.target or action.id
                 if ref == "all":
                     removes.extend(adds)
+                    kits.clear()
                 elif ref:
                     removes.append(ref)
+                    if ref in kits:
+                        removes.extend(rel.group_children[ref])
+                        del kits[ref]
             if op == "clear":
                 removes.extend(adds)
+                kits.clear()
         if adds:
             rel.beat_adds[bi] = adds
         if removes:
             rel.beat_removes[bi] = removes
     return rel
+
+
+def top_level_ids(spec: SceneSpec) -> set[str]:
+    relations = relations_from_spec(spec)
+    kit_children = {child for kit_id in relations.kit_ids
+                    for child in relations.group_children[kit_id]}
+    added = {object_id for ids in relations.beat_adds.values() for object_id in ids}
+    return (added - kit_children) | relations.kit_ids
 
 
 # ---------------------------------------------------------------- geometry

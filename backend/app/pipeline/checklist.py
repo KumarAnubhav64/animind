@@ -10,6 +10,7 @@ from typing import Literal
 from PIL import Image, ImageDraw, ImageOps
 from pydantic import BaseModel
 
+from app.pipeline.kits.registry import kit_outline
 from app.schemas.spec import SceneSpec, SpecAction, SpecActionV2
 
 
@@ -70,14 +71,23 @@ def build_checklist(
         re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0]
         for text in (narration, visual_description) if text.strip()
     )
-    relevance = list(sentences)[:limit]
-    items: list[CheckItem] = []
+    kit_checks = [
+        (text, ids) for beat in spec.beats for action in beat.actions
+        if isinstance(action, SpecActionV2) and (outline := kit_outline(action))
+        for text, ids in outline.checks
+    ] if spec is not None else []
+    reserved = min(limit, 2)
+    items = [
+        CheckItem(id=f"c{index}", text=text, object_ids=ids, kind="relevance")
+        for index, (text, ids) in enumerate(kit_checks[:reserved], 1)
+    ]
+    relevance = list(sentences)[:limit - len(items) if not items else reserved - len(items)]
     if spec is not None:
         checks = (
             check for beat in spec.beats for action in beat.actions
             if (check := _action_check(action)) is not None
         )
-        for text, ids in islice(checks, limit - len(relevance)):
+        for text, ids in islice(checks, limit - len(relevance) - len(items)):
             items.append(CheckItem(id=f"c{len(items) + 1}", text=text, object_ids=ids, kind="spec"))
     for sentence in relevance:
         items.append(CheckItem(
