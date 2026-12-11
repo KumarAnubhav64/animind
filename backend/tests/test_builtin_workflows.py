@@ -410,3 +410,39 @@ def test_smart_keeps_its_best_take_when_visual_qa_never_passes(isolated_storage,
     assert visits[-2:] == [("free_vision", "gave_up"), ("accept_scene", None)]
     assert result["status"] == "ready"
     assert "text overlaps" in result["qa_warning"]
+
+
+def test_smart_draws_a_failed_kit_scene_freely_instead_of_bullets(isolated_storage, monkeypatch):
+    _stub_scene_io(monkeypatch, isolated_storage)
+
+    async def kit_failure(self, state, params, ctx):
+        return {"spec_failed": True, "spec_mode": "v2", "layout_defects": [{"stale": True}]}
+
+    async def generate_spec(state):
+        assert state["spec_mode"] == "v1" and state["layout_defects"] == []
+        return {"code": "free drawing", "spec_json": None, "spec_path": True}
+
+    monkeypatch.setattr(spec_coder_kits.SpecCoderKitsNode, "run", kit_failure)
+    monkeypatch.setattr(scene_graph, "generate_spec", generate_spec)
+    monkeypatch.setattr(vision_critic, "critique_scene",
+                        lambda *a, **k: _passing_verdict())
+    result, visits = _compile_and_run(isolated_storage, "smart.json")
+    assert visits[:3] == [("voiceover", "next"), ("spec_coder_kits", "failed"), ("free_first", "free")]
+    assert ("safe_kit", "next") not in visits
+    assert result["code"] == "free drawing" and not result.get("safe_kit")
+
+
+async def _passing_verdict():
+    return vision_critic.VisualVerdict(passed=True, issues=[])
+
+
+def test_free_drawing_first_hands_a_second_failure_to_the_safe_kit():
+    import asyncio
+
+    from app.workflow.nodes.free_drawing_first import FreeDrawingFirstNode
+
+    node = FreeDrawingFirstNode()
+    first = asyncio.run(node.run({}, {}, None))
+    assert node.choose_branch(first, {}, None) == "free"
+    for state in ({"free_tried": True}, {"safe_kit": True}):
+        assert node.choose_branch(asyncio.run(node.run(state, {}, None)), {}, None) == "safe"

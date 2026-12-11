@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "name": "Smart",
   "description": "Each scene uses a diagram kit when one draws its brief and free-form drawing otherwise; a scene the checks cannot satisfy keeps its best take instead of failing the video.",
   "nodes": [
@@ -291,6 +291,16 @@
         520
       ],
       "parent": "for_each_scene"
+    },
+    {
+      "id": "free_first",
+      "type": "free_drawing_first",
+      "params": {},
+      "position": [
+        992,
+        168
+      ],
+      "parent": "for_each_scene"
     }
   ],
   "edges": [
@@ -385,10 +395,10 @@
       "target": "spec_repair"
     },
     {
-      "id": "layout_check.gave_up->safe_kit",
+      "id": "layout_check.gave_up->free_first",
       "source": "layout_check",
       "source_branch": "gave_up",
-      "target": "safe_kit"
+      "target": "free_first"
     },
     {
       "id": "spec_repair.recheck->layout_check",
@@ -397,10 +407,10 @@
       "target": "layout_check"
     },
     {
-      "id": "spec_repair.fallback->safe_kit",
+      "id": "spec_repair.fallback->free_first",
       "source": "spec_repair",
       "source_branch": "fallback",
-      "target": "safe_kit"
+      "target": "free_first"
     },
     {
       "id": "render.ok->merge",
@@ -463,10 +473,10 @@
       "target": "accept_scene"
     },
     {
-      "id": "spec_coder_kits.failed->safe_kit",
+      "id": "spec_coder_kits.failed->free_first",
       "source": "spec_coder_kits",
       "source_branch": "failed",
-      "target": "safe_kit"
+      "target": "free_first"
     },
     {
       "id": "safe_kit.failed->fail_scene",
@@ -587,6 +597,18 @@
       "source": "free_repair",
       "source_branch": "fallback",
       "target": "free_render"
+    },
+    {
+      "id": "free_first.free->free_coder",
+      "source": "free_first",
+      "source_branch": "free",
+      "target": "free_coder"
+    },
+    {
+      "id": "free_first.safe->safe_kit",
+      "source": "free_first",
+      "source_branch": "safe",
+      "target": "safe_kit"
     }
   ]
 }

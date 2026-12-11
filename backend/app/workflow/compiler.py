@@ -63,6 +63,8 @@ class SceneRunState(SceneState, total=False):
     kit_slots_only: bool
     safe_kit: bool
     safe_kit_exhausted: bool
+    free_tried: bool  # Smart: a failed kit scene was sent to free drawing once
+    free_route: str
 
 
 class RunContext(BaseModel):
