@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 from pydantic import ValidationError
 
 from app.pipeline.geometry_probe import PROBE_JSON, ProbeError, probe_scene
+from app.pipeline.spec_compiler import compile_spec
 from app.pipeline.layout_checks import Defect, check_layout, layout_score, relations_from_spec
 from app.schemas.spec import SceneSpecV2
 from app.workflow.nodes._best import keep_best_layout, revert_to_best_layout
@@ -41,6 +43,27 @@ async def _measure(
     return check_layout(probe, relations_from_spec(spec), check_unlabelled=check_unlabelled)
 
 
+# Lines v1_tags adds for the probe; they name objects and beats but draw nothing.
+_PROBE_ONLY = re.compile(r"_tag\(|^\s*self\.spec_beat = \d+\s*$")
+
+
+def _tagged_v1(code: str, spec: SceneSpecV2, state: dict) -> str:
+    """Code the probe can name objects in, drawing exactly what will render.
+
+    Free drawing compiles untagged v1 code, so the probe could not say which objects
+    overlap. v1_tags draws the same picture with spec ids; it is used only when removing
+    its probe-only lines gives back this scene's code, so edited code is measured as written.
+    """
+    if state.get("spec_mode") == "v2" or "_tag(" in code:
+        return code
+    try:
+        tagged = compile_spec(spec, state.get("audio_duration"), mode="v1_tags")
+    except (TypeError, ValueError):
+        return code
+    untagged = "".join(line for line in tagged.splitlines(keepends=True) if not _PROBE_ONLY.search(line))
+    return tagged if untagged == code else code
+
+
 @register
 class LayoutCheckNode(NodeType):
     type = "layout_check"
@@ -70,7 +93,8 @@ class LayoutCheckNode(NodeType):
             defects = _coverage_error("layout check could not read the scene spec")
         else:
             measurement_options = {"check_unlabelled": True} if params.get("check_unlabelled") else {}
-            defects = await _measure(state.get("code") or "", spec, ctx, **measurement_options)
+            code = _tagged_v1(state.get("code") or "", spec, state)
+            defects = await _measure(code, spec, ctx, **measurement_options)
             best = keep_best_layout(state, spec_json, layout_score(defects))
 
         serialized = [defect.model_dump() for defect in defects]

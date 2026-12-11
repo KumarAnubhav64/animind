@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 
 import pytest
 
@@ -214,7 +215,7 @@ def _compile_and_run(tmp_path, filename, *, status="ready"):
 
     async def record(visit):
         if visit.status == "done":
-            if visit.node_type == "layout_check":
+            if visit.graph_node_id == "layout_check":
                 assert visit.summary["by_check"]["text_size"] == 1
             completed.append((visit.graph_node_id, visit.branch))
 
@@ -319,7 +320,8 @@ def test_kits_spec_failure_uses_safe_kit_once(isolated_storage, monkeypatch, ren
 
 # ---------------------------------------------------------------- Smart
 
-SMART_FREE = [("free_coder", "next"), ("free_math_check", "next"), ("free_render", "ok"), ("free_merge", "ok")]
+SMART_FREE = [("free_coder", "next"), ("free_math_check", "next"), ("free_layout", "ok"),
+              ("free_render", "ok"), ("free_merge", "ok")]
 
 
 def _free_drawing(monkeypatch, *, critique_passes=True):
@@ -361,6 +363,42 @@ def test_smart_draws_freely_when_no_kit_fits(isolated_storage, monkeypatch):
     assert visits == [("voiceover", "next"), ("spec_coder_kits", "custom")] + SMART_FREE + [
         ("free_vision", "pass"), ("accept_scene", None)]
     assert result["code"] == "free drawing"
+
+
+def test_smart_repairs_an_overlap_in_free_drawing_before_rendering(isolated_storage, monkeypatch):
+    from app.pipeline.layout_checks import Defect
+    from app.workflow.nodes import layout_check, spec_repair
+
+    _stub_scene_io(monkeypatch, isolated_storage)
+    _free_drawing(monkeypatch)
+    probed, measured = [], iter([
+        [Defect(check="overlap", severity="blocking", object_ids=["a", "b"], detail="a and b overlap")], []])
+
+    async def generate_spec(state):
+        spec = {"title": "Hull", "beats": [{"description": "Draw", "actions": [
+            {"op": "add_shape", "id": "a", "shape": "rect"}, {"op": "add_shape", "id": "b", "shape": "dot"}]}]}
+        return {"code": "free drawing\n", "spec_json": json.dumps(spec), "spec_path": True}
+
+    async def measure(code, spec, ctx, **options):
+        probed.append(code)
+        return next(measured)
+
+    async def repair(self, state, params, ctx):
+        assert state["layout_defects"][0]["object_ids"] == ["a", "b"]
+        return {"spec_path": True, "spec_json": state["spec_json"], "code": "repaired drawing"}
+
+    monkeypatch.setattr(scene_graph, "generate_spec", generate_spec)
+    monkeypatch.setattr(layout_check, "_measure", measure)
+    # The tagged compile matches the scene's code once its tag lines are removed.
+    monkeypatch.setattr(layout_check, "compile_spec",
+                        lambda spec, duration, mode: "free drawing" + "\n_tag(m, 'a', 'shape')\n" * (mode == "v1_tags"))
+    monkeypatch.setattr(spec_repair.SpecRepairNode, "run", repair)
+    result, visits = _compile_and_run(isolated_storage, "smart.json")
+    assert ("free_layout", "defects") in visits and ("free_repair", "recheck") in visits
+    assert visits.index(("free_layout", "ok")) < visits.index(("free_render", "ok"))
+    # Free drawing is probed through tagged v1 code so a defect names its objects.
+    assert probed[0] == "free drawing\n_tag(m, 'a', 'shape')\n"
+    assert result["code"] == "repaired drawing"
 
 
 def test_smart_keeps_its_best_take_when_visual_qa_never_passes(isolated_storage, monkeypatch):

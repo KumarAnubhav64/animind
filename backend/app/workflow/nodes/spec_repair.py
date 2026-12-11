@@ -55,6 +55,8 @@ class SpecRepairNode(NodeType):
             return {"spec_path": False}
 
         spec_json = state.get("spec_json")
+        # Free drawing compiles in v1; recompiling it as v2 would change how the scene looks.
+        mode = "v2" if state.get("spec_mode") == "v2" else "v1"
         try:
             current = SceneSpecV2.model_validate_json(spec_json)
         except ValidationError:
@@ -139,7 +141,7 @@ class SpecRepairNode(NodeType):
             if issues:
                 continue
             try:
-                code = compile_spec(candidate, duration, mode="v2")
+                code = compile_spec(candidate, duration, mode=mode)
             except (TypeError, ValueError) as exc:
                 issues = [str(exc)]
                 continue
@@ -148,7 +150,7 @@ class SpecRepairNode(NodeType):
             update["detail"] = "repair rejected: invalid revised spec"
 
         try:
-            code = compile_spec(current, duration, mode="v2")
+            code = compile_spec(current, duration, mode=mode)
         except (TypeError, ValueError):
             return {**update, "spec_path": False, "detail": "repair failed: current spec could not be compiled"}
         return {**update, "spec_json": spec_json, "code": code}

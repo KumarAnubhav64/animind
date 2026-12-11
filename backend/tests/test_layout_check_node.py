@@ -204,3 +204,13 @@ def test_layout_check_gave_up_summary_reports_selected_candidate(monkeypatch, tm
     update, branch, _ = _run(tmp_path, visit=4, state={**best, "audio_duration": 8})
     assert branch == "gave_up"
     assert update["blocking"] == 1  # the reverted best candidate's count, not this visit's 2
+
+
+def test_free_drawing_is_probed_with_named_objects_only_when_it_draws_the_same():
+    spec = _spec()
+    v1 = compile_spec(spec, 9, mode="v1")
+    tagged = layout_check._tagged_v1(v1, spec, {"audio_duration": 9})
+    assert "_tag(" in tagged and tagged == compile_spec(spec, 9, mode="v1_tags")
+    edited = v1 + "        self.wait(1)\n"
+    assert layout_check._tagged_v1(edited, spec, {"audio_duration": 9}) == edited
+    assert layout_check._tagged_v1("v2 code", spec, {"spec_mode": "v2"}) == "v2 code"

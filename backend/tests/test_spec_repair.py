@@ -31,6 +31,7 @@ def state():
         "project_id": "p",
         "spec_json": spec.dump_clean_json(),
         "code": compile_spec(spec, 9, mode="v2"),
+        "spec_mode": "v2",
         "audio_duration": 9,
         "narration": "The hull floats.",
         "visual_description": "Show the labelled hull above the waterline.",
@@ -174,3 +175,17 @@ def test_vision_repair_clears_best_layout_lineage(monkeypatch, state, tmp_path):
     assert update["best_spec_json"] is None
     assert update["best_layout_score"] is None
     assert update["best_layout_defects"] == []
+
+
+def test_repair_keeps_free_drawing_in_its_own_compile_mode(monkeypatch, state):
+    """A v1 (free drawing) scene is recompiled as v1, so repair does not restyle it."""
+    state = {**_with_layout_defect(state), "spec_mode": None}
+    state["code"] = compile_spec(SceneSpecV2.model_validate_json(state["spec_json"]), 9, mode="v1")
+
+    async def no_change(*args, **kwargs):
+        raise ValueError("model unavailable")
+
+    monkeypatch.setattr(spec_repair, "structured_call", no_change)
+    monkeypatch.setattr(spec_repair, "planner_llm", lambda: "planner")
+    update = asyncio.run(spec_repair.SpecRepairNode().run(state, {}, NodeContext(graph_node_id="spec_repair", visit=1)))
+    assert "_tag(" not in update["code"] and update["code"] == state["code"]

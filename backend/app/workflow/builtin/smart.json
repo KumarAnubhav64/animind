@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "Smart",
   "description": "Each scene uses a diagram kit when one draws its brief and free-form drawing otherwise; a scene the checks cannot satisfy keeps its best take instead of failing the video.",
   "nodes": [
@@ -269,6 +269,28 @@
         360
       ],
       "parent": "for_each_scene"
+    },
+    {
+      "id": "free_layout",
+      "type": "layout_check",
+      "params": {
+        "max_attempts": 2
+      },
+      "position": [
+        620,
+        440
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "free_repair",
+      "type": "spec_repair",
+      "params": {},
+      "position": [
+        620,
+        520
+      ],
+      "parent": "for_each_scene"
     }
   ],
   "edges": [
@@ -465,12 +487,6 @@
       "target": "free_math_check"
     },
     {
-      "id": "free_math_check.next->free_render",
-      "source": "free_math_check",
-      "source_branch": "next",
-      "target": "free_render"
-    },
-    {
       "id": "free_render.ok->free_merge",
       "source": "free_render",
       "source_branch": "ok",
@@ -535,6 +551,42 @@
       "source": "free_vision",
       "source_branch": "gave_up",
       "target": "accept_scene"
+    },
+    {
+      "id": "free_math_check.next->free_layout",
+      "source": "free_math_check",
+      "source_branch": "next",
+      "target": "free_layout"
+    },
+    {
+      "id": "free_layout.ok->free_render",
+      "source": "free_layout",
+      "source_branch": "ok",
+      "target": "free_render"
+    },
+    {
+      "id": "free_layout.defects->free_repair",
+      "source": "free_layout",
+      "source_branch": "defects",
+      "target": "free_repair"
+    },
+    {
+      "id": "free_layout.gave_up->free_render",
+      "source": "free_layout",
+      "source_branch": "gave_up",
+      "target": "free_render"
+    },
+    {
+      "id": "free_repair.recheck->free_layout",
+      "source": "free_repair",
+      "source_branch": "recheck",
+      "target": "free_layout"
+    },
+    {
+      "id": "free_repair.fallback->free_render",
+      "source": "free_repair",
+      "source_branch": "fallback",
+      "target": "free_render"
     }
   ]
 }
