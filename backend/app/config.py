@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     example_memory_max_entries: int = 1  # cards per lookup (1 keeps the ~8k token budget intact)
 
     media_dir: str = "media"
+    branding: bool = True  # mascot intro, thank-you ending and corner watermark on new videos
     database_url: str = "animind.db"
 
     cors_origins: list[str] = ["http://localhost:3000"]
