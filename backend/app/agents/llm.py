@@ -109,6 +109,7 @@ _QUOTA_MARKERS = ("insufficient_quota", "used up", "daily", "per day", "quota", 
 _DEAD_PROVIDERS: dict[str, float] = {}
 _DEFAULT_COOLDOWN_SECONDS = 300.0  # no stated reset: re-check soon, in case the block was a mistake
 _MAX_COOLDOWN_SECONDS = 6 * 3600.0
+_TRY_AGAIN_IN = re.compile(r"try again in\s+(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?", re.IGNORECASE)
 _RESET_IN = re.compile(r"\bin\s+(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*min)?", re.IGNORECASE)
 _TRANSIENT_ATTEMPTS = 8
 
@@ -132,6 +133,11 @@ def _transient(error: Exception) -> bool:
 
 def _cooldown_seconds(error: Exception) -> float:
     """How long to skip a provider: its own stated reset time, else a short default."""
+    groq = _TRY_AGAIN_IN.search(str(error))
+    if groq and any(groq.groups()):
+        hours, minutes, seconds = groq.groups()
+        total = int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+        return min(_MAX_COOLDOWN_SECONDS, max(total, 1.0))
     for match in _RESET_IN.finditer(str(error)):
         hours, minutes = match.groups()
         if hours or minutes:
@@ -141,6 +147,21 @@ def _cooldown_seconds(error: Exception) -> float:
 
 class _QuotaExhausted(Exception):
     pass
+
+
+class _TooLarge(Exception):
+    """This provider cannot take the request (e.g. Groq's per-minute token cap);
+    the next one may, and this one stays available for smaller requests."""
+
+
+class _Rejected(Exception):
+    """This provider refused the request itself (e.g. a schema feature it does
+    not support); the next provider may accept it."""
+
+
+def _too_large(error: Exception) -> bool:
+    text = str(error).lower()
+    return _status(error) == 413 or "request too large" in text or "context_length_exceeded" in text
 
 
 def _provider_alive(base_url: str) -> bool:
@@ -165,26 +186,31 @@ class GatedChatOpenAI(ChatOpenAI):
     provider instead of reaching the user."""
 
     role: str = "text"
+    chain_extra: list[dict] = []  # providers tried after this one, before llm_fallbacks
+    token_budget: int | None = None  # this provider's per-request cap (prompt + output), e.g. Groq's 8000
 
     def _fallback_client(self, entry: dict) -> "ChatOpenAI | None":
         model = entry.get("vision_model") if self.role == "vision" else entry.get("model")
         if not model:
             return None
-        key = (entry["base_url"], model, self.temperature, self.max_tokens)
+        max_tokens = entry.get("max_tokens") or self.max_tokens
+        key = (entry["base_url"], model, self.temperature, max_tokens)
         client = _FALLBACK_CLIENTS.get(key)
         if client is None:
             client = _FALLBACK_CLIENTS[key] = ChatOpenAI(
                 model=model, api_key=entry["api_key"], base_url=entry["base_url"],
-                temperature=self.temperature, max_tokens=self.max_tokens, timeout=self.request_timeout,
+                temperature=self.temperature, max_tokens=max_tokens, timeout=self.request_timeout,
                 max_retries=1, default_headers={"User-Agent": "animind/1.0"},
             )
         return client
 
     def _chain(self):
+        seen = {str(self.openai_api_base)}
         yield str(self.openai_api_base), self
-        for entry in _llm_fallbacks():
+        for entry in [*self.chain_extra, *_llm_fallbacks()]:
             client = self._fallback_client(entry)
-            if client is not None and entry["base_url"] != str(self.openai_api_base):
+            if client is not None and entry["base_url"] not in seen:
+                seen.add(entry["base_url"])
                 yield entry["base_url"], client
 
     async def _agenerate(self, *args, **kw):
@@ -194,10 +220,14 @@ class GatedChatOpenAI(ChatOpenAI):
         # more costs one request and avoids failing while a provider would answer.
         ordered = [c for c in chain if _provider_alive(c[0])] + [c for c in chain if not _provider_alive(c[0])]
         failures: list[str] = []
-        for base_url, client in ordered:
+        for position, (base_url, client) in enumerate(ordered, 1):
             try:
                 return await self._call(base_url, client, *args, **kw)
-            except _QuotaExhausted as error:
+            except _Rejected as error:
+                if position == len(ordered):
+                    raise error.__cause__ from None
+                failures.append(f"{base_url}: {error}")
+            except (_QuotaExhausted, _TooLarge) as error:
                 failures.append(f"{base_url}: {error}")
         raise RuntimeError("No LLM provider is available; every configured quota is used up. "
                            + " | ".join(failures))
@@ -205,11 +235,25 @@ class GatedChatOpenAI(ChatOpenAI):
     async def _call(self, base_url: str, client: ChatOpenAI, *args, **kw):
         for attempt in range(_TRANSIENT_ATTEMPTS):
             try:
+                call_args, call_kw = args, kw
+                if client is self and self.token_budget and args:
+                    call_args = (_fit_messages(args[0], self.token_budget, self.max_tokens or 0, kw), *args[1:])
+                call_kw, schema = _loose_structured(kw)
                 async with _async_gate():
-                    result = await ChatOpenAI._agenerate(client, *args, **kw)
+                    result = await ChatOpenAI._agenerate(client, *call_args, **call_kw)
+                if schema is not None:
+                    _attach_parsed(result, schema)
                 _DEAD_PROVIDERS.pop(base_url, None)
                 return result
             except Exception as error:  # noqa: BLE001
+                if _too_large(error):
+                    logger.info("LLM provider %s cannot take this request; trying the next: %s",
+                                base_url, str(error)[:160])
+                    raise _TooLarge(str(error)[:300]) from error
+                if _status(error) in (400, 404, 422) and not _quota_exhausted(error):
+                    logger.info("LLM provider %s rejected the request; trying the next: %s",
+                                base_url, str(error)[:160])
+                    raise _Rejected(str(error)[:300]) from error
                 if _quota_exhausted(error):
                     cooldown = _cooldown_seconds(error)
                     _DEAD_PROVIDERS[base_url] = time.monotonic() + cooldown
@@ -227,6 +271,52 @@ class GatedChatOpenAI(ChatOpenAI):
 
 
 _FALLBACK_CLIENTS: dict[tuple, ChatOpenAI] = {}
+
+
+def _loose_structured(kw: dict):
+    """Send a Pydantic response schema non-strict. langchain routes Pydantic
+    schemas through OpenAI's parse(), which always marks them strict; Coarena's
+    GPT-6 Luna and Groq reject strict schemas that hold free-form objects (kit
+    slots). Returns the new kwargs and the schema to validate the reply with."""
+    fmt = kw.get("response_format")
+    if isinstance(fmt, type) and hasattr(fmt, "model_json_schema"):
+        loose = {"type": "json_schema", "json_schema": {
+            "name": fmt.__name__, "schema": fmt.model_json_schema(), "strict": False}}
+        return {**kw, "response_format": loose}, fmt
+    if isinstance(fmt, dict) and isinstance(fmt.get("json_schema"), dict):
+        return {**kw, "response_format": {**fmt, "json_schema": {**fmt["json_schema"], "strict": False}}}, None
+    return kw, None
+
+
+def _attach_parsed(result, schema) -> None:
+    """Validate each reply locally, as strict mode would have, and hand the
+    instance to langchain's structured-output parser."""
+    from langchain_core.utils.json import parse_json_markdown
+
+    for generation in result.generations:
+        message = generation.message
+        if message.additional_kwargs.get("parsed") is None and isinstance(message.content, str):
+            message.additional_kwargs["parsed"] = schema.model_validate(parse_json_markdown(message.content))
+
+
+def _schema_tokens(kw: dict) -> int:
+    payload = kw.get("response_format") or kw.get("tools") or ""
+    if isinstance(payload, type) and hasattr(payload, "model_json_schema"):
+        payload = payload.model_json_schema()
+    return _estimate_tokens(json.dumps(payload, default=str))
+
+
+def _fit_messages(messages, budget: int, max_tokens: int, kw: dict):
+    """Shorten a chat request for one small-capacity provider (drop prompt
+    examples first, as the Groq path always did) without touching the
+    messages other providers in the chain receive."""
+    if any(not isinstance(m.content, str) for m in messages):
+        return messages
+    roles = [m.type if m.type in ("system", "human") else "ai" for m in messages]
+    ceiling = budget - _GROQ_REQUEST_MARGIN - max_tokens - _schema_tokens(kw)
+    fitted = _fit_to_budget(list(zip(roles, (m.content for m in messages))), max_tokens,
+                            max_input_tokens=ceiling, force=True)
+    return [m.model_copy(update={"content": text}) for m, (_, text) in zip(messages, fitted)]
 
 
 def gated_chat_openai(**kwargs) -> GatedChatOpenAI:
@@ -419,6 +509,7 @@ def _fit_to_budget(
     *,
     max_input_tokens: int | None = None,
     extra_input_tokens: int = 0,
+    force: bool = False,
 ) -> list[tuple[str, str]]:
     """Shrink messages so (input + extra_input_tokens + max_tokens) stays under
     Groq's per-request cap. extra_input_tokens covers request payload the
@@ -432,7 +523,7 @@ def _fit_to_budget(
          proportional share of the budget and only the middle is cut.
     Returns the input unchanged when it already fits.
     """
-    if not messages or not _uses_groq():
+    if not messages or not (force or _uses_groq()):
         return messages
     ceiling = max_input_tokens or (_GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - max_tokens - extra_input_tokens)
     ceiling = max(128, ceiling)
@@ -523,9 +614,38 @@ def planner_llm() -> ChatGroq:
     return _planner_llm_for(get_settings().planner_model)
 
 
+def _coder_lead() -> dict | None:
+    raw = getattr(get_settings(), "coder_lead", "") or ""
+    try:
+        entry = json.loads(raw) if raw.strip() else None
+    except ValueError:
+        logger.warning("ANIMIND_CODER_LEAD is not valid JSON; ignoring it")
+        return None
+    if isinstance(entry, dict) and all(entry.get(key) for key in ("base_url", "api_key", "model")):
+        return entry
+    return None
+
+
+def _coding_client(model: str, temperature: float, max_tokens: int):
+    """The coder's client: its lead provider first when one is configured, then
+    the main provider with the configured coder model, then llm_fallbacks."""
+    s = get_settings()
+    lead = _coder_lead() if getattr(s, "llm_provider", "groq") == "openai" else None
+    if lead is None:
+        return _groq(model, temperature, max_tokens=max_tokens)
+    main = {"base_url": s.llm_base_url, "api_key": s.llm_api_key, "model": model,
+            "max_tokens": max(max_tokens, _OPENAI_MIN_MAX_TOKENS)}
+    return gated_chat_openai(
+        model=lead["model"], api_key=lead["api_key"], base_url=lead["base_url"],
+        temperature=temperature, max_tokens=lead.get("max_tokens") or max_tokens,
+        timeout=180, default_headers={"User-Agent": "animind/1.0"}, chain_extra=[main],
+        token_budget=lead.get("token_budget"),
+    )
+
+
 @lru_cache
 def _coder_llm_for(model: str) -> ChatGroq:
-    return _groq(model, 0.3, max_tokens=_CODER_MAX_TOKENS)
+    return _coding_client(model, 0.3, _CODER_MAX_TOKENS)
 
 
 def coder_llm() -> ChatGroq:
@@ -534,7 +654,7 @@ def coder_llm() -> ChatGroq:
 
 @lru_cache
 def _spec_llm_for(model: str) -> ChatGroq:
-    return _groq(model, 0.4, max_tokens=_SPEC_MAX_TOKENS)
+    return _coding_client(model, 0.4, _SPEC_MAX_TOKENS)
 
 
 def spec_llm() -> ChatGroq:

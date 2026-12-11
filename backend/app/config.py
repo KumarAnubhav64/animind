@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # JSON list of fallback gateways tried in order when the primary's quota runs out:
     # [{"name", "base_url", "api_key", "model", "vision_model"?}]
     llm_fallbacks: str = ""
+    # JSON {base_url, api_key, model, max_tokens?}: the provider the scene coder
+    # tries first, ahead of the main one (e.g. Groq gpt-oss-120b, whose layouts
+    # need far fewer repairs). Falls back to the main provider, then llm_fallbacks.
+    coder_lead: str = ""
 
     planner_model: str = "openai/gpt-oss-120b"  # only model that handles nested json_schema reliably
     coder_model: str = "openai/gpt-oss-120b"  # strongest codegen
