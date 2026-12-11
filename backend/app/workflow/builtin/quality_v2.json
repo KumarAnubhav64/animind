@@ -1,0 +1,386 @@
+{
+  "version": 2,
+  "name": "Quality v2",
+  "description": "Generate a scene spec, measure its layout and repair flagged defects before delivery.",
+  "nodes": [
+    {
+      "id": "topic_input",
+      "type": "topic_input",
+      "params": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "researcher",
+      "type": "researcher",
+      "params": {},
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "id": "writer",
+      "type": "writer",
+      "params": {},
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "id": "director",
+      "type": "director",
+      "params": {},
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "id": "producer_review",
+      "type": "producer_review",
+      "params": {},
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "id": "storyboard_gate",
+      "type": "storyboard_gate",
+      "params": {},
+      "position": [
+        0,
+        600
+      ]
+    },
+    {
+      "id": "for_each_scene",
+      "type": "for_each_scene",
+      "params": {},
+      "position": [
+        220,
+        600
+      ]
+    },
+    {
+      "id": "stitch",
+      "type": "stitch",
+      "params": {},
+      "position": [
+        440,
+        600
+      ]
+    },
+    {
+      "id": "fail_project",
+      "type": "fail_project",
+      "params": {},
+      "position": [
+        660,
+        600
+      ]
+    },
+    {
+      "id": "voiceover",
+      "type": "voiceover",
+      "params": {},
+      "position": [
+        0,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "spec_coder_v2",
+      "type": "spec_coder_v2",
+      "params": {},
+      "position": [
+        248,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "math_check",
+      "type": "math_check",
+      "params": {},
+      "position": [
+        496,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "layout_check",
+      "type": "layout_check",
+      "params": {
+        "max_attempts": 2
+      },
+      "position": [
+        744,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "spec_repair",
+      "type": "spec_repair",
+      "params": {},
+      "position": [
+        744,
+        308
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "render",
+      "type": "render",
+      "params": {},
+      "position": [
+        992,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "merge",
+      "type": "merge",
+      "params": {},
+      "position": [
+        1240,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "fallback_coder",
+      "type": "fallback_coder",
+      "params": {},
+      "position": [
+        992,
+        308
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "fixer",
+      "type": "fixer",
+      "params": {},
+      "position": [
+        992,
+        516
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "vision_checks",
+      "type": "vision_checks",
+      "params": {},
+      "position": [
+        1488,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "accept_scene",
+      "type": "accept_scene",
+      "params": {},
+      "position": [
+        1736,
+        100
+      ],
+      "parent": "for_each_scene"
+    },
+    {
+      "id": "fail_scene",
+      "type": "fail_scene",
+      "params": {},
+      "position": [
+        1736,
+        308
+      ],
+      "parent": "for_each_scene"
+    }
+  ],
+  "edges": [
+    {
+      "id": "topic_input.next->researcher",
+      "source": "topic_input",
+      "source_branch": "next",
+      "target": "researcher"
+    },
+    {
+      "id": "researcher.next->writer",
+      "source": "researcher",
+      "source_branch": "next",
+      "target": "writer"
+    },
+    {
+      "id": "writer.next->director",
+      "source": "writer",
+      "source_branch": "next",
+      "target": "director"
+    },
+    {
+      "id": "director.next->producer_review",
+      "source": "director",
+      "source_branch": "next",
+      "target": "producer_review"
+    },
+    {
+      "id": "producer_review.approved->storyboard_gate",
+      "source": "producer_review",
+      "source_branch": "approved",
+      "target": "storyboard_gate"
+    },
+    {
+      "id": "producer_review.revise->director",
+      "source": "producer_review",
+      "source_branch": "revise",
+      "target": "director"
+    },
+    {
+      "id": "storyboard_gate.next->for_each_scene",
+      "source": "storyboard_gate",
+      "source_branch": "next",
+      "target": "for_each_scene"
+    },
+    {
+      "id": "for_each_scene.each->voiceover",
+      "source": "for_each_scene",
+      "source_branch": "each",
+      "target": "voiceover"
+    },
+    {
+      "id": "for_each_scene.all_ready->stitch",
+      "source": "for_each_scene",
+      "source_branch": "all_ready",
+      "target": "stitch"
+    },
+    {
+      "id": "for_each_scene.some_failed->fail_project",
+      "source": "for_each_scene",
+      "source_branch": "some_failed",
+      "target": "fail_project"
+    },
+    {
+      "id": "voiceover.next->spec_coder_v2",
+      "source": "voiceover",
+      "source_branch": "next",
+      "target": "spec_coder_v2"
+    },
+    {
+      "id": "spec_coder_v2.next->math_check",
+      "source": "spec_coder_v2",
+      "source_branch": "next",
+      "target": "math_check"
+    },
+    {
+      "id": "math_check.next->layout_check",
+      "source": "math_check",
+      "source_branch": "next",
+      "target": "layout_check"
+    },
+    {
+      "id": "layout_check.ok->render",
+      "source": "layout_check",
+      "source_branch": "ok",
+      "target": "render"
+    },
+    {
+      "id": "layout_check.defects->spec_repair",
+      "source": "layout_check",
+      "source_branch": "defects",
+      "target": "spec_repair"
+    },
+    {
+      "id": "layout_check.gave_up->render",
+      "source": "layout_check",
+      "source_branch": "gave_up",
+      "target": "render"
+    },
+    {
+      "id": "spec_repair.recheck->layout_check",
+      "source": "spec_repair",
+      "source_branch": "recheck",
+      "target": "layout_check"
+    },
+    {
+      "id": "spec_repair.fallback->fallback_coder",
+      "source": "spec_repair",
+      "source_branch": "fallback",
+      "target": "fallback_coder"
+    },
+    {
+      "id": "render.ok->merge",
+      "source": "render",
+      "source_branch": "ok",
+      "target": "merge"
+    },
+    {
+      "id": "render.error_spec->spec_repair",
+      "source": "render",
+      "source_branch": "error_spec",
+      "target": "spec_repair"
+    },
+    {
+      "id": "render.error->fixer",
+      "source": "render",
+      "source_branch": "error",
+      "target": "fixer"
+    },
+    {
+      "id": "render.gave_up->fail_scene",
+      "source": "render",
+      "source_branch": "gave_up",
+      "target": "fail_scene"
+    },
+    {
+      "id": "fallback_coder.next->render",
+      "source": "fallback_coder",
+      "source_branch": "next",
+      "target": "render"
+    },
+    {
+      "id": "fixer.next->render",
+      "source": "fixer",
+      "source_branch": "next",
+      "target": "render"
+    },
+    {
+      "id": "merge.ok->vision_checks",
+      "source": "merge",
+      "source_branch": "ok",
+      "target": "vision_checks"
+    },
+    {
+      "id": "merge.failed->fail_scene",
+      "source": "merge",
+      "source_branch": "failed",
+      "target": "fail_scene"
+    },
+    {
+      "id": "vision_checks.pass->accept_scene",
+      "source": "vision_checks",
+      "source_branch": "pass",
+      "target": "accept_scene"
+    },
+    {
+      "id": "vision_checks.fail->spec_repair",
+      "source": "vision_checks",
+      "source_branch": "fail",
+      "target": "spec_repair"
+    },
+    {
+      "id": "vision_checks.gave_up->accept_scene",
+      "source": "vision_checks",
+      "source_branch": "gave_up",
+      "target": "accept_scene"
+    }
+  ]
+}

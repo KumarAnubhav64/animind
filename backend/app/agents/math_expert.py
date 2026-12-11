@@ -27,7 +27,7 @@ logger = logging.getLogger("animind.math")
 KNOWN_OPS = {
     "set_title", "add_text", "add_equation", "add_shape", "add_asset", "add_axes",
     "add_bars", "add_curve", "label", "connect", "animate", "transform", "move",
-    "rotate", "pulse", "remove", "clear", "wait",
+    "rotate", "pulse", "remove", "clear", "wait", "use_kit", "reveal", "focus",
 }
 COLORS = {
     "blue", "red", "green", "yellow", "teal", "purple", "orange",
@@ -304,7 +304,7 @@ def apply_fixes(spec: SceneSpec, fixes: list[dict]) -> bool:
             continue
         for beat in spec.beats:
             for index, action in enumerate(beat.actions):
-                if action.id != target_id:
+                if action.id != target_id or action.op in {"use_kit", "reveal"}:
                     continue
                 try:
                     beat.actions[index] = action.model_copy(update={field: value})

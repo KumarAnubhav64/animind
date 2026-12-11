@@ -1,8 +1,10 @@
+import logging
 import re
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
+from app.schemas.equation import EquationShots
 
 SceneStatus = Literal[
     "pending", "tts", "coding", "rendering", "merging", "ready", "failed"
@@ -20,13 +22,26 @@ class ScenePlan(BaseModel):
     visual_description: str = Field(
         description="Concrete description of what the animation should show"
     )
+    equation_shots: EquationShots | None = None
+
+    @field_validator("equation_shots", mode="wrap")
+    @classmethod
+    def _drop_invalid_equation_shots(cls, value, handler):
+        """An unusable equation plan falls back to normal scene coding instead of
+        invalidating the whole storyboard."""
+        try:
+            return handler(value)
+        except ValidationError as error:
+            logging.getLogger("animind.storyboard").warning(
+                "dropping invalid equation_shots: %s", str(error).splitlines()[0])
+            return None
 
 
 class Storyboard(BaseModel):
     title: str | None = Field(default=None, description="Title of the video")
     hook: str | None = Field(default=None, description="One-line hook shown first")
     scenes: list[ScenePlan] = Field(
-        description=f"3 to 4 scenes building up the concept",
+        min_length=1, description="Director-selected scenes in teaching order",
     )
 
 
@@ -34,6 +49,7 @@ class ProjectCreate(BaseModel):
     topic: str = Field(min_length=3, max_length=500)
     audience_level: Literal["beginner", "intermediate", "advanced"] = "beginner"
     subject: str | None = None
+    workflow_id: str | None = None
 
 
 class MessageCreate(BaseModel):
@@ -63,6 +79,7 @@ class SceneOut(BaseModel):
     title: str
     narration: str
     visual_description: str | None
+    equation_shots: EquationShots | None = None
     manim_code: str | None
     spec_json: str | None = None
     treatment_md: str | None = None
@@ -85,6 +102,15 @@ class ProjectOut(BaseModel):
     final_video_path: str | None = None
     research_brief: str | None = None
     scenes: list[SceneOut] = Field(default_factory=list)
+
+
+class ProjectSummary(BaseModel):
+    id: str
+    topic: str
+    status: ProjectStatus
+    created_at: str | None = None
+    scene_count: int = 0
+    ready_count: int = 0
 
 
 def new_id() -> str:
@@ -120,3 +146,54 @@ def extract_python_code(text: str) -> str:
 from app.schemas.spec import SceneSpec, SpecBeat, SpecAction  # noqa: E402,F401
 
 SceneOut.model_rebuild()
+
+
+# --- workflow API ---
+from datetime import datetime as _datetime  # noqa: E402
+from typing import Any as _Any  # noqa: E402
+
+from app.workflow.types import Workflow as _Workflow  # noqa: E402
+
+
+class NodeTypeOut(BaseModel):
+    type: str
+    label: str
+    category: str
+    scope: str
+    kind: str
+    branches: list[str] = []
+    loop_limits: dict[str, _Any] = {}
+    requires: list[str] = []
+    produces: list[str] = []
+    params: list[dict[str, _Any]] = []
+    legacy_name: str | None = None
+    agent_label: str | None = None
+
+
+class WorkflowOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    builtin: bool
+    is_default: bool
+    version: int
+    graph: _Workflow
+    node_count: int
+    updated_at: _datetime | None = None
+
+
+class WorkflowCreate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    graph: _Workflow | None = None
+    duplicate_of: str | None = None
+
+
+class WorkflowUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    graph: _Workflow
+
+
+class WorkflowValidate(BaseModel):
+    graph: _Workflow

@@ -8,7 +8,7 @@ Given a topic, an audience level, and an optional subject, produce a storyboard 
 for a short animated explainer video (60-90 seconds total).
 
 Rules:
-- Exactly 3 or 4 scenes. Each scene's narration must take 20-35 seconds to speak aloud \
+- Choose the number of scenes needed to explain the topic, from one to the available production limit. Each scene's narration must take 20-35 seconds to speak aloud \
 (roughly 50-90 words). Never exceed 90 words per scene.
 - Follow a pedagogical arc:
   scene 1 = hook + why this matters,

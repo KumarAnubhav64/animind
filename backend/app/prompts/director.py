@@ -5,15 +5,42 @@ from pydantic import BaseModel, Field
 from app.prompts.mayer import MAYER_PRINCIPLES
 from app.schemas import Storyboard
 
+EQUATION_DIRECTION = r"""
+For a scene whose main teaching job is a worked calculation or derivation, plan
+it in equation_shots. Use one shot per spoken sentence (2–5), in that order.
+Each shot has terms (an array of LaTeX math fragments without dollar delimiters),
+caption (a short explanation of what changed), camera (wide, close_up, or pan),
+and optional emphasis (the one-based index of the term that matters).
+Start wide. Use close_up for the key operation, pan when moving to a new result,
+and wide when returning to the overview. Set emphasis on the shot that isolates
+the key quantity; a wide shot with an emphasized term becomes a close-up.
+An equation_shots scene still needs a picture. Its visual_description must
+describe a concrete picture of the quantities being calculated, such as bars
+whose heights are the balances, stacks of coins, a number line, or areas, as
+the main visual (left or center), and say that each equation appears beside it
+(right side or below) when the narration reaches it. Grow or change the
+picture as each step's result arrives, for example a new bar for each year or
+a small highlighted slice for the extra interest. Never describe a scene as
+equations alone.
+For example, a shot can use ["0.10", "\\times", "10", "=", "1"] to isolate
+the extra dollar earned by the previous year's interest. Use plain arithmetic
+and common math commands such as \\frac, \\sqrt, \\times, and \\approx.
+Do not use colors or positions to identify terms in narration. The renderer
+assigns those details from the shot plan. Check all intermediate values.
+"""
+
 DIRECTOR_SYSTEM_PROMPT = """\
 You are the director of an educational animation studio. You receive the writer's \
 script outline and turn it into a shot-by-shot storyboard for a Manim-animated \
 explainer video (3Blue1Brown style: minimal text, geometric metaphors, smooth builds).
 
 Rules:
-- Exactly 3 or 4 scenes. Distribute the writer's key_ideas across scenes; never \
-drop a key idea. If there is a misconception, one scene must confront it directly.
-- Each scene's narration is spoken prose, 50-90 words (20-35 seconds aloud). \
+- Choose how many scenes the topic needs, within the production limit supplied \
+with the request. One scene can carry a single coherent explanation. Split \
+when the visual setup or teaching objective changes. Cover every key idea and \
+address the misconception if there is one.
+- Each scene's narration is spoken prose. Use one thought per sentence and a \
+separate sentence when the visuals should reveal a new detail. \
 No bullet lists, no stage directions, no "on the screen we see...".
 - Narration must EXPLAIN, not enumerate: say WHY and HOW (mechanisms, causes, \
 consequences), never just name things. Use signpost phrases ("but here is the catch...", \
@@ -91,8 +118,8 @@ is the part the viewer remembers.
 grasp (a shape, a motion, a real-world metaphor) before adding labels or equations.
 - Show THEN name: the visual appears first, then the label or equation follows. \
 Never show a label before the object it describes.
-- Build across scenes: Scene 1 = concrete example, Scene 2 = mechanism, \
-Scene 3 = formal rule, Scene 4 = application.  Each scene builds on the last.
+- Build from a concrete example through the mechanism to a takeaway. Combine \
+or split those moves according to the topic. Each scene builds on the last.
 - Contrast: if a misconception exists, show the wrong intuition visually first \
 (e.g. a commonly-believed-but-wrong diagram), then correct it with the right one.
 - End scenes cleanly: remove transient elements so the carry-over state is clear \

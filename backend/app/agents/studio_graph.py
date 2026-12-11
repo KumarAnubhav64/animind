@@ -6,22 +6,32 @@ feasibility; rejected storyboards go back to the Director (max 2 revisions).
 
 import json
 import logging
-from typing import Any, TypedDict
-
-from langgraph.graph import END, StateGraph
+from typing import Any, NotRequired, TypedDict
 
 from app.agents.llm import planner_llm
 from app.agents.structured import structured_call
+from app.agents.coverage import (
+    COVERAGE_SYSTEM_PROMPT,
+    CoverageReport,
+    align_requirements,
+    coverage_prompt,
+    is_grounded,
+    revision_issues,
+)
+from app.agents.student import STUDENT_SYSTEM_PROMPT, StudentReport, grounded_doubts, student_issues, student_prompt
 from app.config import get_settings
 from app.prompts.director import (
     DIRECTOR_SYSTEM_PROMPT,
+    EQUATION_DIRECTION,
     director_revision_prompt,
     director_user_prompt,
 )
 from app.prompts.producer import FeasibilityReport, PRODUCER_SYSTEM_PROMPT
 from app.prompts.writer import ScriptOutline, WRITER_SYSTEM_PROMPT
 from app.schemas import Storyboard
+from app.schemas.equation import unfinished_shots, unshown_calculations
 from app.pipeline.events import publish
+from app.workflow.overrides import prompt_override
 
 logger = logging.getLogger("animind.studio")
 
@@ -39,6 +49,11 @@ class StudioState(TypedDict):
     issues: list[str]
     revisions: int
     approved: bool
+    scene_limit: NotRequired[int]
+    equation_direction: NotRequired[bool]
+    topic_requirements: NotRequired[list[str] | None]
+    topic_coverage: NotRequired[list[int] | None]
+    student_review: NotRequired[dict | None]
 
 
 async def research_node(state: StudioState) -> dict[str, Any]:
@@ -77,7 +92,7 @@ async def write_node(state: StudioState) -> dict[str, Any]:
     outline = await structured_call(
         planner_llm(),
         [
-            ("system", WRITER_SYSTEM_PROMPT),
+            ("system", prompt_override("writer", WRITER_SYSTEM_PROMPT)),
             ("human", f"Topic: {state['topic']}\nAudience level: {state['audience_level']}{subject}{research_block}"),
         ],
         ScriptOutline,
@@ -105,9 +120,14 @@ async def direct_node(state: StudioState) -> dict[str, Any]:
             state["subject"],
             research_brief=research,
         )
+    limit = state.get("scene_limit", get_settings().max_scenes)
+    prompt += f"\n\nChoose the number of scenes the explanation needs, from 1 to {limit}."
+    prompt += "\nCover everything the topic explicitly asks the video to show, derive or compare."
+    if state.get("equation_direction"):
+        prompt += EQUATION_DIRECTION
     storyboard = await structured_call(
         planner_llm(),
-        [("system", DIRECTOR_SYSTEM_PROMPT), ("human", prompt)],
+        [("system", prompt_override("director", DIRECTOR_SYSTEM_PROMPT)), ("human", prompt)],
         Storyboard,
         project_id=state.get("project_id"),
     )
@@ -118,11 +138,50 @@ async def direct_node(state: StudioState) -> dict[str, Any]:
 
 
 async def review_node(state: StudioState) -> dict[str, Any]:
+    limit = state.get("scene_limit", get_settings().max_scenes)
+    count = len((state.get("storyboard") or {}).get("scenes", []))
+    if count > limit:
+        return {"approved": False, "issues": [
+            f"Combine related scenes into at most {limit} scenes while preserving every key idea."
+        ]}
+    scenes = (state.get("storyboard") or {}).get("scenes", [])
+    frozen = state.get("topic_requirements")
+    report = await structured_call(
+        planner_llm(),
+        [("system", COVERAGE_SYSTEM_PROMPT),
+         ("human", coverage_prompt(state["topic"], state["storyboard"], frozen))],
+        CoverageReport,
+        project_id=state.get("project_id"),
+    )
+    items = align_requirements(report, frozen)
+    requirements = [item.requirement for item in items]
+    board = state.get("storyboard") or {}
+    gaps = revision_issues(items, scenes) + unfinished_shots(board)
+    if state.get("equation_direction"):
+        gaps += unshown_calculations(board)
+    covered = sum(is_grounded(item, scenes) for item in items)
+    logger.info("coverage: %s/%s topic requirements grounded", covered, len(items))
+    if state.get("project_id"):
+        await publish(state["project_id"], {"type": "workflow", "agent": "Producer", "node": "coverage", "message": f"Topic coverage: {covered}/{len(items)} requests grounded in narration.", "details": {"requirements": [{**item.model_dump(), "grounded": is_grounded(item, scenes)} for item in items]}})
+    if gaps:
+        return {"approved": False, "issues": gaps, "topic_requirements": requirements,
+                "topic_coverage": [covered, len(items)]}
+    student = await _student_review(state, requirements, scenes)
+    if student["issues"]:
+        return {"approved": False, "issues": student["issues"], "topic_requirements": requirements,
+                "topic_coverage": [covered, len(items)], "student_review": student["summary"]}
+    brief = f"Production scene limit: {limit}.\n"
+    if requirements:
+        brief += ("The topic explicitly requires these; never ask to remove or defer them, "
+                  "shorten other material instead: " + "; ".join(requirements) + ".\n")
+    target_duration = (state.get("outline") or {}).get("target_duration_seconds")
+    if target_duration is not None:
+        brief += f"Writer's target video duration: {target_duration} seconds.\n"
     report = await structured_call(
         planner_llm(),
         [
-            ("system", PRODUCER_SYSTEM_PROMPT),
-            ("human", json.dumps(state["storyboard"], indent=2)),
+            ("system", prompt_override("producer", PRODUCER_SYSTEM_PROMPT)),
+            ("human", brief + json.dumps(state["storyboard"], indent=2)),
         ],
         FeasibilityReport,
         project_id=state.get("project_id"),
@@ -130,53 +189,34 @@ async def review_node(state: StudioState) -> dict[str, Any]:
     logger.info("producer: approved=%s issues=%s", report.approved, len(report.issues))
     if state.get("project_id"):
         await publish(state["project_id"], {"type": "workflow", "agent": "Producer", "node": "review", "message": "Storyboard approved for production." if report.approved else f"Storyboard needs revision: {len(report.issues)} issue(s).", "details": {"approved": report.approved, "issues": report.issues}})
-    return {"approved": report.approved, "issues": report.issues}
+    return {"approved": report.approved, "issues": report.issues,
+            "topic_requirements": requirements, "topic_coverage": [covered, len(items)],
+            "student_review": student["summary"]}
 
 
-def after_review(state: StudioState) -> str:
+async def _student_review(state: StudioState, requirements: list[str], scenes: list[dict]) -> dict:
+    """Simulated learner pass. Returns revision issues and a summary for the eval."""
     settings = get_settings()
-    if state["approved"] or state["revisions"] >= settings.max_storyboard_revisions:
-        return END
-    return "revise"
+    if not settings.student_review_enabled or not scenes:
+        return {"issues": [], "summary": None}
+    from app.agents.llm import _groq
 
-
-def revise_node(state: StudioState) -> dict[str, Any]:
-    return {"revisions": state["revisions"] + 1}
-
-
-def build_studio_graph():
-    g = StateGraph(StudioState)
-    g.add_node("research", research_node)
-    g.add_node("write", write_node)
-    g.add_node("direct", direct_node)
-    g.add_node("review", review_node)
-    g.add_node("revise", revise_node)
-
-    g.set_entry_point("research")
-    g.add_edge("research", "write")
-    g.add_edge("write", "direct")
-    g.add_edge("direct", "review")
-    g.add_conditional_edges("review", after_review, {"revise": "revise", END: END})
-    g.add_edge("revise", "direct")
-    return g.compile()
-
-
-STUDIO_GRAPH = build_studio_graph()
-
-
-async def run_studio(topic: str, audience_level: str, subject: str | None, project_id: str | None = None) -> Storyboard:
-    final = await STUDIO_GRAPH.ainvoke(
-        {
-            "topic": topic,
-            "project_id": project_id,
-            "audience_level": audience_level,
-            "subject": subject,
-            "research_brief": None,
-            "outline": None,
-            "storyboard": None,
-            "issues": [],
-            "revisions": 0,
-            "approved": False,
-        }
+    model = (
+        _groq(settings.student_model, 0.4, max_tokens=2048)
+        if settings.student_model else planner_llm()
     )
-    return Storyboard(**final["storyboard"])
+    report = await structured_call(
+        model,
+        [("system", STUDENT_SYSTEM_PROMPT.format(audience=state.get("audience_level") or "beginner")),
+         ("human", student_prompt(state.get("storyboard") or {}, requirements))],
+        StudentReport,
+        project_id=state.get("project_id"),
+    )
+    doubts = grounded_doubts(report, scenes)
+    understood = sum(item.understood for item in report.understanding)
+    summary = {"doubts": len(doubts), "raw_doubts": len(report.doubts),
+               "understood": [understood, len(report.understanding)]}
+    logger.info("student: %s grounded doubts, understood %s/%s", len(doubts), understood, len(report.understanding))
+    if state.get("project_id"):
+        await publish(state["project_id"], {"type": "workflow", "agent": "Student", "node": "student", "message": f"Student review: {len(doubts)} doubt(s), understood {understood}/{len(report.understanding)} requirements.", "details": {"doubts": [d.model_dump() for d in doubts], "understanding": [u.model_dump() for u in report.understanding]}})
+    return {"issues": student_issues(report, scenes), "summary": summary}

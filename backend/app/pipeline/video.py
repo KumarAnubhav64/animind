@@ -3,6 +3,8 @@ from pathlib import Path
 
 from moviepy import AudioFileClip, CompositeVideoClip, ImageClip, VideoFileClip
 
+from app.pipeline.pacing import NarrationCue
+
 FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
@@ -61,16 +63,25 @@ def _caption_image(text: str, width: int = 1280, font_size: int = 34):
     return out
 
 
-def _merge_with_captions(video_path: str, narration: str, out_path: Path) -> float:
+def _merge_with_captions(
+    video_path: str, narration: str, out_path: Path, *,
+    cues: list[NarrationCue] | None = None, duration: float | None = None,
+) -> float:
     """No-audio fallback: burn narration subtitles over the animation.
 
     The animation usually runs shorter than the narration, so we hold the last
     frame until the estimated narration ends (mirrors the audio merge behavior).
     """
     video = VideoFileClip(video_path)
-    chunks = _caption_chunks(narration)
-    total_words = sum(len(c.split()) for c in chunks)
-    est_duration = total_words / WORDS_PER_SECOND
+    spans = []
+    for cue in cues or [{"text": narration, "start": 0.0, "end": len(narration.split()) / WORDS_PER_SECOND}]:
+        start = cue["start"]
+        count = len(cue["text"].split())
+        for chunk in _caption_chunks(cue["text"]):
+            length = (cue["end"] - cue["start"]) * len(chunk.split()) / count
+            spans.append((chunk, start, length))
+            start += length
+    est_duration = duration or (spans[-1][1] + spans[-1][2] if spans else video.duration)
 
     if est_duration > video.duration:
         last_frame = video.get_frame(max(0.0, video.duration - 0.05))
@@ -84,10 +95,8 @@ def _merge_with_captions(video_path: str, narration: str, out_path: Path) -> flo
         base = video
 
     overlays = []
-    t = 0.0
-    for chunk in chunks:
-        chunk_dur = len(chunk.split()) / WORDS_PER_SECOND
-        chunk_dur = min(chunk_dur, est_duration - t)
+    for chunk, start, chunk_dur in spans:
+        chunk_dur = min(chunk_dur, est_duration - start)
         if chunk_dur <= 0.05:
             break
         img = _caption_image(chunk, width=base.size[0])
@@ -97,12 +106,11 @@ def _merge_with_captions(video_path: str, narration: str, out_path: Path) -> flo
         caption_y = max(8, base.size[1] - img.height - 24)
         clip = (
             ImageClip(np_array_from_pil(img))
-            .with_start(t)
+            .with_start(start)
             .with_duration(chunk_dur)
             .with_position(("center", caption_y))
         )
         overlays.append(clip)
-        t += chunk_dur
 
     final = CompositeVideoClip([base, *overlays]).with_duration(est_duration)
     final.write_videofile(str(out_path), codec="libx264", logger=None, fps=24)
@@ -121,34 +129,52 @@ def np_array_from_pil(img):
     return np.array(img)
 
 
-async def merge_with_captions(video_path: str, narration: str, out_path: Path) -> float:
-    return await asyncio.to_thread(_merge_with_captions, video_path, narration, out_path)
+async def merge_with_captions(
+    video_path: str, narration: str, out_path: Path, *,
+    cues: list[NarrationCue] | None = None, duration: float | None = None,
+) -> float:
+    return await asyncio.to_thread(
+        _merge_with_captions, video_path, narration, out_path, cues=cues, duration=duration,
+    )
+
+
+# An animation that runs past its narration is sped up by at most this much; any
+# remainder plays over silence. Trimming it to the audio cut off the scene's ending
+# (a half-written label as the last frame).
+MAX_SPEEDUP = 1.25
+
+
+def merge_timing(video_duration: float, audio_duration: float) -> tuple[float, float]:
+    """(video speed factor, output duration) so the whole animation and narration play."""
+    if video_duration <= audio_duration + 0.25:
+        return 1.0, audio_duration
+    speed = min(MAX_SPEEDUP, video_duration / audio_duration)
+    return speed, max(audio_duration, video_duration / speed)
 
 
 def _merge(video_path: str, audio_path: str, out_path: Path) -> float:
-    video = VideoFileClip(video_path)
-    audio = AudioFileClip(audio_path)
+    """Mux narration onto the scene with ffmpeg: hold the last frame while the
+    narration finishes; when the animation is longer, speed it up a little and let
+    the rest play over silence, never cutting it off. Calling ffmpeg directly is
+    several times faster than re-encoding through MoviePy."""
+    import subprocess
 
-    if audio.duration > video.duration:
-        # Hold the last frame while narration finishes
-        last_frame = video.get_frame(max(0.0, video.duration - 0.05))
-        freeze = ImageClip(last_frame).with_duration(audio.duration - video.duration).with_start(video.duration)
-        clip = CompositeVideoClip([video, freeze]).with_duration(audio.duration)
-    else:
-        clip = video.with_duration(audio.duration)
+    from imageio_ffmpeg import get_ffmpeg_exe
 
-    clip = clip.with_audio(audio)
-    clip.write_videofile(
+    with VideoFileClip(video_path) as video, AudioFileClip(audio_path) as audio:
+        video_duration, audio_duration = video.duration, audio.duration
+    speed, duration = merge_timing(video_duration, audio_duration)
+    hold = max(0.0, duration - video_duration / speed)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    graph = (f"[0:v]setpts=PTS/{speed:.4f},tpad=stop_mode=clone:stop_duration={hold + 0.1:.3f},"
+             f"fps=24,format=yuv420p[v];[1:a]apad=whole_dur={duration:.3f}[a]")
+    command = [
+        get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", video_path, "-i", audio_path,
+        "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-movflags", "+faststart",
         str(out_path),
-        codec="libx264",
-        audio_codec="aac",
-        logger=None,
-        fps=24,
-    )
-    duration = clip.duration
-    video.close()
-    audio.close()
-    clip.close()
+    ]
+    subprocess.run(command, check=True, capture_output=True)
     return duration
 
 
@@ -158,8 +184,46 @@ async def merge_audio_video(
     return await asyncio.to_thread(_merge, video_path, audio_path, out_path)
 
 
+def _stitch_ffmpeg(scene_paths: list[str], out_path: Path) -> float | None:
+    """Concatenate scenes with ffmpeg when every scene has an audio track.
+    Returns None when MoviePy should handle it (e.g. caption-only scenes)."""
+    import subprocess
+
+    from imageio_ffmpeg import get_ffmpeg_exe
+
+    durations, size = [], None
+    for path in scene_paths:
+        with VideoFileClip(path) as clip:
+            if clip.audio is None:
+                return None
+            size = size or clip.size
+            durations.append(clip.duration)
+    width, height = size
+    inputs, chains = [], []
+    for index, path in enumerate(scene_paths):
+        inputs += ["-i", path]
+        chains.append(
+            f"[{index}:v]scale={width}:{height},fps=24,format=yuv420p,setsar=1[v{index}];"
+            f"[{index}:a]aresample=44100,aformat=channel_layouts=stereo[a{index}]"
+        )
+    joined = "".join(f"[v{i}][a{i}]" for i in range(len(scene_paths)))
+    graph = ";".join(chains) + f";{joined}concat=n={len(scene_paths)}:v=1:a=1[v][a]"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [get_ffmpeg_exe(), "-y", "-loglevel", "error", *inputs, "-filter_complex", graph,
+         "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+         "-c:a", "aac", "-movflags", "+faststart", str(out_path)],
+        check=True, capture_output=True,
+    )
+    return sum(durations)
+
+
 def _stitch(scene_paths: list[str], out_path: Path) -> float:
     from moviepy import concatenate_videoclips
+
+    fast = _stitch_ffmpeg(scene_paths, out_path)
+    if fast is not None:
+        return fast
 
     clips = [VideoFileClip(p) for p in scene_paths]
     target_size = clips[0].size
@@ -167,7 +231,13 @@ def _stitch(scene_paths: list[str], out_path: Path) -> float:
         c.resize = None  # avoid stale attribute issues
     final = concatenate_videoclips(clips, method="compose")
     final = final.resized(target_size) if final.size != target_size else final
-    final.write_videofile(str(out_path), codec="libx264", audio_codec="aac", logger=None)
+    final.write_videofile(
+        str(out_path),
+        codec="libx264",
+        audio_codec="aac",
+        temp_audiofile_path=str(out_path.resolve().parent),
+        logger=None,
+    )
     duration = final.duration
     for c in clips:
         c.close()

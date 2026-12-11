@@ -11,15 +11,25 @@ degradation is loud instead of invisible.
 """
 
 import base64
+import json
 import logging
+import re
+import tempfile
 import time
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from app.agents.llm import get_settings
+from app.pipeline.checklist import CheckItem, contact_sheet
 from app.pipeline.frames import extract_frames
 
 logger = logging.getLogger("animind.vision")
+
+# Set by the workflow vision_qa node so critique_node need not change signature.
+current_frames_dir: ContextVar[Path | None] = ContextVar("vision_frames_dir", default=None)
 
 # Availability flags with a retry window: a quota error (which can recover
 # hourly/daily) re-enables the model after a delay; a missing model disables
@@ -75,6 +85,10 @@ irrelevant or wrong visual means the scene is not teaching, which is a hard FAIL
 The screenshots are chronological samples (opening, middle, closing). An object may \
 be absent from an early build frame; judge whether the intended visual argument \
 appears by the closing frame and whether the progression matches the narration.
+Frames are taken at still moments, but an animation can still be mid-way: a \
+partly written word or a shape still fading in is not a defect. An object that \
+appeared in an earlier frame and was later cleared for the next idea is not \
+missing; judge whether each idea is shown while the narration covers it.
 """
 
 
@@ -95,6 +109,18 @@ def _vision_llm():
     """Primary vision model via AgentRouter (OpenAI-compatible) when configured,
     else ChatGroq (for accounts that have a vision model directly)."""
     settings = get_settings()
+    if getattr(settings, "llm_provider", "groq") == "openai" and getattr(settings, "llm_api_key", ""):
+        from app.agents.llm import gated_chat_openai
+
+        return gated_chat_openai(
+            role="vision",
+            model=settings.vision_model,
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            temperature=0.0,
+            timeout=120,
+            default_headers={"User-Agent": "animind/1.0"},
+        )
     if settings.router_api_key:
         from langchain_openai import ChatOpenAI
 
@@ -124,6 +150,18 @@ def _vision_llm_fallback():
     Returns None if not configured."""
     settings = get_settings()
     model = settings.vision_model_fallback
+    if model and getattr(settings, "llm_provider", "groq") == "openai" and getattr(settings, "llm_api_key", ""):
+        from app.agents.llm import gated_chat_openai
+
+        return gated_chat_openai(
+            role="vision",
+            model=model,
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            temperature=0.0,
+            timeout=120,
+            default_headers={"User-Agent": "animind/1.0"},
+        )
     if not model or not settings.groq_api_key:
         return None
     from langchain_groq import ChatGroq
@@ -180,10 +218,13 @@ async def critique_scene(
     narration: str,
     visual_description: str = "",
     project_topic: str = "",
+    frames_dir: Path | None = None,
 ) -> VisualVerdict:
     """Returns verdict; never raises — errors count as passed (fail-open) but
     always record why, so a dead vision model is visible rather than silent."""
     global _router_available, _router_retry_after, _groq_available, _groq_retry_after
+    if frames_dir is None:
+        frames_dir = current_frames_dir.get()
     router_ok = _usable(_router_available, _router_retry_after)
     groq_ok = _usable(_groq_available, _groq_retry_after)
     if not router_ok and not groq_ok:
@@ -207,9 +248,19 @@ async def critique_scene(
         )
     try:
         frame_count = settings.vision_max_frames if router_ok else settings.vision_max_frames_fallback
-        frames = await extract_frames(
-            video_path, count=frame_count, width=settings.vision_frame_width
-        )
+        if frames_dir is not None:
+            frames_dir = Path(frames_dir)
+            frames_dir.mkdir(parents=True, exist_ok=True)
+            frames = await extract_frames(
+                video_path, count=frame_count, width=settings.vision_frame_width, out_dir=str(frames_dir)
+            )
+            frame_urls = [_image_data_url(p) for p in frames]
+        else:
+            with tempfile.TemporaryDirectory(prefix="frames_") as tmp_dir:
+                frames = await extract_frames(
+                    video_path, count=frame_count, width=settings.vision_frame_width, out_dir=tmp_dir
+                )
+                frame_urls = [_image_data_url(p) for p in frames]
     except Exception as e:  # noqa: BLE001
         logger.warning("frame extraction failed, skipping critique: %s", e)
         return VisualVerdict(passed=True, issues=[], skipped_reason=f"frame extraction failed: {e}")
@@ -221,9 +272,9 @@ async def critique_scene(
          'Respond with ONLY a JSON object: {"passed": true/false, "issues": ["..."]}. '
          "issues must be empty when passed."}
     ]
-    for i, p in enumerate(frames, start=1):
-        content.append({"type": "text", "text": f"Chronological frame {i} of {len(frames)}:"})
-        content.append({"type": "image_url", "image_url": {"url": _image_data_url(p)}})
+    for i, url in enumerate(frame_urls, start=1):
+        content.append({"type": "text", "text": f"Chronological frame {i} of {len(frame_urls)}:"})
+        content.append({"type": "image_url", "image_url": {"url": url}})
 
     if router_ok:
         verdict = await _critique_with(_vision_llm(), content, settings, is_router=True)
@@ -244,3 +295,144 @@ async def critique_scene(
             "fallback is reachable (text-only models are never allowed to critique)"
         ),
     )
+
+
+class ItemResult(BaseModel):
+    item_id: str
+    verdict: Literal["pass", "fail", "uncertain"]
+    evidence: str
+
+
+class ChecksVerdict(BaseModel):
+    results: list[ItemResult] = Field(default_factory=list)
+    skipped_reason: str | None = None
+
+
+CHECKS_SYSTEM_PROMPT = """
+Judge only the supplied visual checklist using the numbered frames in this contact sheet.
+The frames are chronological, left to right and then top to bottom. First describe
+what is visible. Then judge each item using the frames where its objects or concept
+should be visible. Object IDs identify intended objects and may never appear as labels.
+Use pass for visible support, fail for clear visual evidence of a mismatch, and
+uncertain when the sampled frames do not give enough evidence. A partly written
+word or a shape still fading in is an animation in progress, not a defect, and an
+object shown in an earlier frame and later cleared is not missing. Explain each judgment
+with a short visible observation and cite a frame number whenever possible.
+Return only JSON with this structure:
+{"description": "what is visible", "results": [{"item_id": "c1",
+"verdict": "pass|fail|uncertain", "evidence": "brief visible observation"}]}.
+Return exactly one result per checklist item, using its exact ID.
+""".strip()
+
+
+async def _request_checks(factory, content: list[dict], *, is_router: bool) -> str | None:
+    global _router_available, _router_retry_after, _groq_available, _groq_retry_after
+    try:
+        llm = factory()
+        if llm is None:
+            return None
+        reply = await llm.ainvoke([("system", CHECKS_SYSTEM_PROMPT), ("human", content)])
+        reply_content = reply.content
+        if isinstance(reply_content, str):
+            return reply_content
+        if not isinstance(reply_content, list):
+            return ""
+        return "\n".join(
+            block if isinstance(block, str) else block["text"]
+            for block in reply_content
+            if isinstance(block, str) or (
+                isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        message = str(exc).lower()
+        missing = "does not exist" in message or "model_not_found" in message
+        quota = any(marker in message for marker in ("insufficient_user_quota", "user quota is not enough", "403"))
+        if is_router and (quota or missing):
+            _router_available, _router_retry_after = _disable(
+                _router_available, _router_retry_after, permanent=missing,
+            )
+        elif not is_router and missing:
+            _groq_available, _groq_retry_after = _disable(
+                _groq_available, _groq_retry_after, permanent=True,
+            )
+        logger.warning("vision checklist request failed: %s", str(exc)[:200])
+        return None
+
+
+def _parse_checks(reply: str, items: list[CheckItem]) -> ChecksVerdict:
+    text = re.sub(r"<think>.*?</think>", "", reply, flags=re.DOTALL | re.IGNORECASE).strip()
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("missing JSON response")
+    payload, _ = json.JSONDecoder().raw_decode(text[start:])
+    if not isinstance(payload.get("results"), list):
+        raise ValueError("expected a results list")
+    expected_ids = {item.id for item in items}
+    by_id: dict[str, ItemResult] = {}
+    for raw in payload["results"]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("item_id"), str):
+            raise ValueError("expected a result with an item ID")
+        item_id = raw["item_id"]
+        if item_id not in expected_ids:
+            continue
+        verdict = str(raw.get("verdict", "")).strip().lower()
+        if item_id in by_id or verdict not in ("pass", "fail", "uncertain"):
+            verdict = "uncertain"
+        by_id[item_id] = ItemResult(item_id=item_id, verdict=verdict, evidence=raw.get("evidence"))
+    return ChecksVerdict(results=[
+        by_id.get(item.id) or ItemResult(item_id=item.id, verdict="uncertain", evidence="No verdict returned.")
+        for item in items
+    ])
+
+
+async def _checklist_image(video_path: str, directory: Path, frame_width: int) -> str:
+    directory.mkdir(parents=True, exist_ok=True)
+    frames = await extract_frames(video_path, count=8, width=frame_width, out_dir=str(directory))
+    return _image_data_url(contact_sheet(frames, directory / "contact_sheet.jpg"))
+
+
+async def check_items(
+    video_path: str, items: list[CheckItem], frames_dir: Path | None = None,
+) -> ChecksVerdict:
+    """Review one contact sheet and fail open when visual QA is unavailable."""
+    if not items:
+        return ChecksVerdict(skipped_reason="visual QA skipped: no checklist items")
+    settings = get_settings()
+    primary_ok = bool(settings.router_api_key) and _usable(
+        _router_available, _router_retry_after,
+    )
+    fallback_ok = (
+        settings.vision_model_fallback_vision_capable
+        and bool(settings.vision_model_fallback and settings.groq_api_key)
+        and _usable(_groq_available, _groq_retry_after)
+    )
+    if not primary_ok and not fallback_ok:
+        return ChecksVerdict(skipped_reason="visual QA skipped: no vision-capable model available")
+
+    frames_dir = frames_dir if frames_dir is not None else current_frames_dir.get()
+    try:
+        if frames_dir is not None:
+            image_url = await _checklist_image(video_path, Path(frames_dir), settings.vision_frame_width)
+        else:
+            with tempfile.TemporaryDirectory(prefix="frames_") as temp_dir:
+                image_url = await _checklist_image(video_path, Path(temp_dir), settings.vision_frame_width)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("vision checklist frame extraction failed: %s", exc)
+        return ChecksVerdict(skipped_reason=f"frame extraction failed: {exc}")
+
+    checklist = "\n".join(f"{item.id}: {item.text}" for item in items)
+    content = [
+        {"type": "text", "text": f"Visual checklist:\n{checklist}"},
+        {"type": "image_url", "image_url": {"url": image_url}},
+    ]
+    reply = await _request_checks(_vision_llm, content, is_router=True) if primary_ok else None
+    if reply is None and fallback_ok:
+        reply = await _request_checks(_vision_llm_fallback, content, is_router=False)
+    if reply is None:
+        return ChecksVerdict(skipped_reason="visual QA skipped: no vision-capable model reachable")
+    try:
+        return _parse_checks(reply, items)
+    except ValueError as exc:
+        logger.warning("vision checklist response could not be parsed: %s", exc)
+        return ChecksVerdict(skipped_reason="visual QA skipped: invalid checklist response")

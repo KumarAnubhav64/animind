@@ -1,17 +1,13 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Literal, TypedDict
-
-from langgraph.graph import END, StateGraph
-from moviepy import AudioFileClip
+from typing import Any, Literal, NotRequired, TypedDict
 
 from app.agents.llm import (
     _fit_to_budget,
     _CODER_MAX_TOKENS,
     _FIXER_MAX_TOKENS,
     coder_llm,
-    fallback_llm,
     fixer_llm,
     spec_llm,
 )
@@ -19,8 +15,13 @@ from app.agents.tts import synthesize_speech
 from app.agents.reference_db import lookup_reference
 from app.agents.example_memory import lookup_example
 from app.config import get_settings
+from app.workflow.overrides import prompt_override
 from app.pipeline.renderer import normalize_manim_code, render_manim, validate_visual_code
 from app.pipeline.telemetry import record as _record_call
+from app.pipeline.pacing import (
+    NarrationCue, assemble_narration, cue_prompt, estimated_timeline, pace_spec,
+    split_narration, whole_audio_timeline,
+)
 from app.pipeline.video import merge_audio_video
 from app.prompts import (
     CODER_SYSTEM_PROMPT,
@@ -29,6 +30,7 @@ from app.prompts import (
     FIXER_SYSTEM_PROMPT,
 )
 from app.schemas import extract_python_code
+from app.schemas.spec import SceneSpec
 
 logger = logging.getLogger("animind.scene")
 
@@ -58,25 +60,100 @@ async def llm_with_retry(
     wait_s: float = 30.0,
     project_id: str | None = None,
 ):
-    """Rate-limit-aware LLM call: the SDK backs off on 429s, but on free tiers
-    a parallel scene burst can still exhaust retries — wait and try again.
-    If the primary Groq key keeps failing, retry on the backup key."""
-    from app.agents.llm import _backup_groq
+    """Rate-limit-aware LLM call that also survives Groq free-tier daily caps.
 
+    Requests rotate round-robin across every configured Groq key so no single
+    key drains first; a key that hits a rate cap is marked dead for the rest of
+    the request and later attempts move onto the remaining key(s). When every
+    Groq key is capped on its daily quota the request escalates to the fallback
+    model on a still-live key, then to the AgentRouter before giving up."""
+    from app.agents.llm import (
+        _CODER_MAX_TOKENS,
+        _GROQ_REQUEST_CAP,
+        _GROQ_REQUEST_MARGIN,
+        _fit_to_budget,
+        _groq,
+        _groq_keys,
+        _is_groq_chat,
+        _is_oversized_request,
+        _next_groq_key,
+        tpd_router_llm,
+        with_groq_key,
+    )
+
+    settings = get_settings()
     last_err: Exception | None = None
     model = _model_name(llm)
-    temperature = getattr(llm, "temperature", 0.3)
-    backup_llm: Any = None
-    used_backup = False
+    max_tokens = getattr(llm, "max_tokens", None) or _CODER_MAX_TOKENS
+    groq = _is_groq_chat(llm)
+    dead_keys: set[str] = set()
+    used_fallback_model = False
+    used_router = False
+
+    def _record(result, *, note: str | None = None):
+        _record_call(
+            model=model, result=result,
+            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
+            project_id=project_id, note=note,
+        )
+
+    async def _invoke(client, *, note: str | None = None):
+        result = await client.ainvoke(messages)
+        _record(result, note=note)
+        return result
+
+    async def _daily_cap_last_resorts():
+        """Fallback model on a live Groq key, then AgentRouter, when every Groq
+        key refused the request on its daily token cap. Returns the response or
+        None when nothing worked."""
+        nonlocal used_fallback_model, used_router, last_err
+        if not used_fallback_model and model != settings.fallback_model:
+            used_fallback_model = True
+            order = [k for k in _groq_keys() if k not in dead_keys] + [
+                k for k in _groq_keys() if k in dead_keys
+            ]
+            for key in order:
+                fb = _groq(
+                    settings.fallback_model, 0.3, api_key=key, max_tokens=_CODER_MAX_TOKENS
+                )
+                logger.warning(
+                    "model %s hit its daily token cap on every key; trying fallback model %s",
+                    model, settings.fallback_model,
+                )
+                try:
+                    return await _invoke(fb, note="tpd-fallback")
+                except Exception as fallback_error:  # noqa: BLE001
+                    last_err = fallback_error
+                    logger.warning(
+                        "fallback model %s also failed: %s", settings.fallback_model, fallback_error
+                    )
+        if not used_router:
+            router = tpd_router_llm(max_tokens=max_tokens)
+            if router is not None:
+                used_router = True
+                logger.warning(
+                    "every Groq key is daily-capped; trying AgentRouter last resort"
+                )
+                try:
+                    return await _invoke(router, note="tpd-router")
+                except Exception as router_error:  # noqa: BLE001
+                    last_err = router_error
+                    logger.warning("AgentRouter last resort also failed: %s", router_error)
+        return None
+
     for i in range(attempts):
         start = asyncio.get_event_loop().time()
+        key: str | None = None
         try:
-            result = await llm.ainvoke(messages)
-            _record_call(
-                model=model, result=result,
-                latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                project_id=project_id,
-            )
+            if groq:
+                key = _next_groq_key(exclude=frozenset(dead_keys))
+                if key is None:
+                    # Every key was already refused earlier in this request.
+                    raise RuntimeError("no Groq key available for this request")
+                result = await _invoke(with_groq_key(llm, key))
+            else:
+                # Non-Groq client (e.g. a router ChatOpenAI with its own quota).
+                result = await _invoke(llm)
             return result
         except Exception as e:  # noqa: BLE001
             last_err = e
@@ -85,16 +162,11 @@ async def llm_with_retry(
             # rate_limit_exceeded, so this MUST be checked before the generic
             # rate-limit wait below — otherwise we burn minutes resubmitting
             # identical over-cap bytes. Shrink the payload and retry now.
-            from app.agents.llm import (
-                _GROQ_REQUEST_CAP,
-                _GROQ_REQUEST_MARGIN,
-                _is_oversized_request,
-            )
-
-            if _is_oversized_request(e) and i < attempts - 1:
-                mt = getattr(llm, "max_tokens", None) or _CODER_MAX_TOKENS
-                ceiling = max(256, _GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - mt - 800 * (i + 1))
-                refit = _fit_to_budget(messages, mt, max_input_tokens=ceiling)
+            if _is_oversized_request(e) and groq and i < attempts - 1:
+                ceiling = max(
+                    256, _GROQ_REQUEST_CAP - _GROQ_REQUEST_MARGIN - max_tokens - 800 * (i + 1)
+                )
+                refit = _fit_to_budget(messages, max_tokens, max_input_tokens=ceiling)
                 if refit != messages:
                     logger.warning(
                         "request oversized (attempt %s/%s); refitting payload to ~%s input tokens",
@@ -102,62 +174,38 @@ async def llm_with_retry(
                     )
                     messages = refit
                     continue
-            # A daily cap will not recover during this request. Retrying it
-            # only delays the fallback and consumes another provider call.
-            if "tokens per day" in message or "tpd" in message:
-                settings = get_settings()
-                if backup_llm is None:
-                    backup_llm = _backup_groq(model, temperature)
-                if not used_backup and backup_llm is not None:
-                    logger.warning("primary key hit daily token cap; retrying on backup Groq key")
-                    used_backup = True
-                    try:
-                        result = await backup_llm.ainvoke(messages)
-                        _record_call(
-                            model=model, result=result,
-                            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                            project_id=project_id, note="key-backup",
-                        )
-                        return result
-                    except Exception as backup_error:  # noqa: BLE001
-                        last_err = backup_error
-                if model != settings.fallback_model:
+            rate_hit = (
+                "tokens per day" in message
+                or "tpd" in message
+                or "rate_limit" in message
+                or "rate limit" in message
+            )
+            is_tpd = "tokens per day" in message or "tpd" in message
+            if groq and key is not None and rate_hit:
+                dead_keys.add(key)
+                logger.warning(
+                    "Groq key refused %s (attempt %s/%s); rotating off it",
+                    model, i + 1, attempts,
+                )
+            live = [k for k in _groq_keys() if k not in dead_keys]
+            if (not groq or not live) and rate_hit:
+                if not is_tpd and i < attempts - 1:
+                    # Transient TPM-style limit on every key: wait and retry.
                     logger.warning(
-                        "primary model hit daily token cap; switching to fallback model %s",
-                        settings.fallback_model,
+                        "rate limited on every key, waiting %ss (attempt %s/%s)",
+                        wait_s, i + 1, attempts,
                     )
-                    if messages:
-                        from app.agents.llm import _fit_to_budget, _CODER_MAX_TOKENS
-                        fallback = fallback_llm()
-                        fallback_msgs = _fit_to_budget(messages, _CODER_MAX_TOKENS)
-                        result = await fallback.ainvoke(fallback_msgs)
-                        _record_call(
-                            model=_model_name(fallback), result=result,
-                            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                            project_id=project_id, note="tpd-fallback",
-                        )
+                    await asyncio.sleep(wait_s)
+                    dead_keys.clear()
+                    continue
+                if is_tpd:
+                    result = await _daily_cap_last_resorts()
+                    if result is not None:
                         return result
                 raise
-            if ("rate_limit" in message or "rate limit" in message) and i < attempts - 1:
-                logger.warning("rate limited, waiting %ss (attempt %s/%s)", wait_s, i + 1, attempts)
-                await asyncio.sleep(wait_s)
-            else:
-                if backup_llm is None:
-                    backup_llm = _backup_groq(model, temperature)
-                if not used_backup and backup_llm is not None:
-                    logger.warning("primary key rate-limited; retrying on backup Groq key")
-                    used_backup = True
-                    try:
-                        result = await backup_llm.ainvoke(messages)
-                        _record_call(
-                            model=model, result=result,
-                            latency_ms=int((asyncio.get_event_loop().time() - start) * 1000),
-                            project_id=project_id, note="key-backup",
-                        )
-                        return result
-                    except Exception as backup_error:  # noqa: BLE001
-                        last_err = backup_error
-                raise
+            if i < attempts - 1:
+                continue
+            raise
     raise last_err  # type: ignore[misc]
 
 
@@ -173,10 +221,12 @@ class SceneState(TypedDict):
     title: str
     narration: str
     visual_description: str
+    equation_shots: NotRequired[list[dict] | None]
     project_topic: str  # overall video topic for visual QA context
     # evolving
     audio_path: str | None
     audio_duration: float | None
+    narration_cues: NotRequired[list[NarrationCue]]
     muted: bool
     code: str | None
     error: str | None
@@ -189,7 +239,9 @@ class SceneState(TypedDict):
     qa_attempts: int
     qa_exhausted: bool
     context: str
+    recent_specs: str  # raw spec_json of the last delivered scenes, for cross-scene continuity
     spec_json: str | None
+    spec_mode: NotRequired[Literal["v2"]]
     treatment_md: str | None
 
 
@@ -215,55 +267,72 @@ def estimate_duration(narration: str) -> float:
     return max(8.0, len(narration.split()) / WORDS_PER_SECOND)
 
 
+def muted_pacing(narration: str) -> dict[str, Any]:
+    cues, duration = estimated_timeline(narration)
+    return {"audio_path": None, "audio_duration": duration, "narration_cues": cues,
+            "muted": True, "status": "coding"}
+
+
 async def synth_tts(state: SceneState) -> dict[str, Any]:
     settings = get_settings()
     out = scene_dir(settings.media_dir, state["project_id"], state["scene_id"]) / "audio.wav"
     out.parent.mkdir(parents=True, exist_ok=True)
+    narration = state["narration"]
+    texts = split_narration(narration)
+    if not texts:
+        return muted_pacing(narration)
+
+    def synthesize():
+        try:
+            return assemble_narration(texts, [synthesize_speech(text) for text in texts])
+        except Exception:
+            # Older providers and rate-limited requests can still succeed with one take.
+            wav = synthesize_speech(narration)
+            padded, measured, duration = assemble_narration([narration], [wav])
+            phrase = measured[0]
+            cues = whole_audio_timeline(narration, phrase["end"] - phrase["start"])
+            for cue in cues:
+                cue["start"] += phrase["start"]
+                cue["end"] += phrase["start"]
+            return padded, cues, duration
+
     try:
-        wav = await asyncio.to_thread(synthesize_speech, state["narration"])
+        wav, cues, duration = await asyncio.to_thread(synthesize)
         out.write_bytes(wav)
-
-        def read_duration() -> float:
-            clip = AudioFileClip(str(out))
-            try:
-                return float(clip.duration)
-            finally:
-                clip.close()
-
-        duration = await asyncio.to_thread(read_duration)
-        return {"audio_path": str(out), "audio_duration": duration, "muted": False, "status": "coding"}
-    except Exception as e:  # noqa: BLE001
-        error_msg = str(e).lower()
-        is_rate_limit = "429" in error_msg or "rate_limit" in error_msg or "tpd" in error_msg
-        if is_rate_limit:
-            # Rate limit: fall back to muted scene with subtitles
-            logger.warning("TTS rate-limited for scene %s — producing muted scene with captions", state["scene_id"])
-            return {
-                "audio_path": None,
-                "audio_duration": estimate_duration(state["narration"]),
-                "muted": True,
-                "status": "coding",
-            }
-        # Other errors: raise so retry logic can attempt again
-        logger.error("TTS failed for scene %s (%s)", state["scene_id"], e)
-        raise RuntimeError(f"TTS synthesis failed: {e}") from e
+        return {"audio_path": str(out), "audio_duration": duration, "narration_cues": cues,
+                "muted": False, "status": "coding"}
+    except Exception as error:
+        if any(marker in str(error).lower() for marker in ("429", "rate_limit", "tpd")):
+            logger.warning("TTS rate-limited for scene %s — timing captions locally", state["scene_id"])
+            return muted_pacing(narration)
+        raise RuntimeError(f"TTS synthesis failed: {error}") from error
 
 
 async def generate_spec(state: SceneState) -> dict[str, Any]:
     """Tier 1: declarative SceneSpec -> deterministic Manim code (compiled)."""
+    from app.prompts.spec_coder import SPEC_CODER_SYSTEM_PROMPT
+
+    return await generate_spec_with(state, SceneSpec, SPEC_CODER_SYSTEM_PROMPT, "v1")
+
+
+async def generate_spec_with(
+    state: SceneState,
+    schema: type[SceneSpec],
+    system_prompt: str,
+    mode: Literal["v1", "v2"],
+) -> dict[str, Any]:
+    """Generate, validate and compile a spec for the selected vocabulary."""
     from app.pipeline.spec_compiler import compile_spec, derive_layout
     from app.pipeline.treatment import generate_treatment, layout_preview
-    from app.prompts.spec_coder import (
-        SPEC_CODER_SYSTEM_PROMPT,
-        SpecCode,
-        spec_coder_user_prompt,
-    )
-    from app.schemas.spec import SceneSpec
+    from app.prompts.spec_coder import spec_coder_user_prompt
     from app.agents.studio_graph import structured_call
     from app.pipeline.events import publish as _publish
 
     scene_id = state["scene_id"]
     project_id = state["project_id"]
+    agent_label = "SpecCoder v2" if mode == "v2" else "SpecCoder"
+    prompt_key = "spec_coder_v2" if mode == "v2" else "spec_coder"
+    output_keys = '"title", "layout", and "beats"' if mode == "v2" else '"title" and "beats"'
 
     async def _progress(message: str):
         await _publish(
@@ -272,7 +341,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 "type": "workflow",
                 "scene_id": scene_id,
                 "scene_idx": state.get("scene_idx", 0),
-                "agent": "SpecCoder",
+                "agent": agent_label,
                 "node": "specgen",
                 "message": message,
             },
@@ -284,7 +353,14 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
         state.get("audio_duration"),
         state.get("context") or "",
         muted=state.get("muted", False),
+        recent_specs=state.get("recent_specs") or "",
     )
+    cues = state.get("narration_cues", [])
+    if cues:
+        msg += cue_prompt(cues) + (
+            "\nIn the spec, use narration_cue on every beat to identify the cue it illustrates. "
+            "Start at cue 1. Cue numbers stay in order and several beats may share a cue."
+        )
     # Inject verified reference data if the topic matches a known entry
     _ref = lookup_reference(state["title"], state["narration"], state.get("visual_description") or "")
     if _ref:
@@ -298,7 +374,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
         )
         # Generate spec with validation retry loop
         for spec_attempt in range(max_spec_retries + 1):
-            human_msg = msg + '\n\nReturn a single JSON object with keys "title" and "beats".'
+            human_msg = msg + f"\n\nReturn a single JSON object with keys {output_keys}."
             if spec_attempt > 0:
                 human_msg += (
                     "\n\nCRITICAL FIXES REQUIRED — your previous spec had these errors:\n"
@@ -308,10 +384,10 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
             parsed = await structured_call(
                 spec_llm(),
                 [
-                    ("system", SPEC_CODER_SYSTEM_PROMPT),
+                    ("system", prompt_override(prompt_key, system_prompt)),
                     ("human", human_msg),
                 ],
-                SceneSpec,
+                schema,
                 project_id=project_id,
             )
             spec_issues = parsed.validate_ids()
@@ -335,7 +411,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
             )
         # Guarantee a spatial layout exists even if the model kept omitting it —
         # derive one deterministically from where the actions place content.
-        parsed = derive_layout(parsed)
+        parsed = pace_spec(derive_layout(parsed), state.get("narration_cues", []), state.get("audio_duration"))
         await _progress(
             f"Structured {len(parsed.beats)} beats into a declarative spec ({len(parsed.beats)} action groups); compiling to Manim code."
         )
@@ -353,7 +429,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 "type": "workflow",
                 "scene_id": scene_id,
                 "scene_idx": state.get("scene_idx", 0),
-                "agent": "SpecCoder",
+                "agent": agent_label,
                 "node": "specgen",
                 "message": f"Generated spec with {len(parsed.beats)} beats — layout blueprint ({layout_summary}).",
                 "details": {
@@ -362,7 +438,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 },
             },
         )
-        code = compile_spec(parsed, state.get("audio_duration"))
+        code = compile_spec(parsed, state.get("audio_duration"), mode=mode)
         await _progress("Compiled the declarative spec into deterministic Manim code.")
         # Stream the compiled code to the frontend
         await _publish(
@@ -371,7 +447,7 @@ async def generate_spec(state: SceneState) -> dict[str, Any]:
                 "type": "workflow",
                 "scene_id": scene_id,
                 "scene_idx": state.get("scene_idx", 0),
-                "agent": "SpecCoder",
+                "agent": agent_label,
                 "node": "specgen",
                 "message": f"Compiled spec into {len(code.splitlines())} lines of Manim code",
                 "details": {"compiled_code": code},
@@ -409,14 +485,16 @@ async def mathcheck(state: SceneState) -> dict[str, Any]:
         math_review,
         validate_math,
     )
-    from app.schemas.spec import SceneSpec
+    from app.schemas.spec import SceneSpec, SceneSpecV2
 
     spec_json = state.get("spec_json")
     if not spec_json:
         return {"math_checked": True, "math_fixed": False}
 
+    v2 = state.get("spec_mode") == "v2"
+    schema = SceneSpecV2 if v2 else SceneSpec
     try:
-        spec = SceneSpec.model_validate_json(spec_json)
+        spec = schema.model_validate_json(spec_json)
     except Exception as e:  # noqa: BLE001
         logger.warning(
             "scene %s: spec unparseable (%s) — skipping math gate",
@@ -451,7 +529,7 @@ async def mathcheck(state: SceneState) -> dict[str, Any]:
     try:
         from app.pipeline.spec_compiler import compile_spec
 
-        code = compile_spec(spec, state.get("audio_duration"))
+        code = compile_spec(spec, state.get("audio_duration"), mode="v2" if v2 else "v1")
     except Exception as e:  # noqa: BLE001
         logger.warning(
             "scene %s: recompile after math fix failed (%s) — keeping original code",
@@ -475,7 +553,9 @@ async def generate_code(state: SceneState, feedback: str = "") -> dict[str, Any]
         state.get("audio_duration"),
         state.get("context") or "",
         muted=state.get("muted", False),
+        recent_specs=state.get("recent_specs") or "",
     )
+    msg += cue_prompt(state.get("narration_cues", []))
     # Inject verified reference data if the topic matches a known entry
     _ref = lookup_reference(state["title"], state["narration"], state.get("visual_description") or "")
     if _ref:
@@ -493,7 +573,7 @@ async def generate_code(state: SceneState, feedback: str = "") -> dict[str, Any]
         coder_llm(),
         _fit_to_budget(
             [
-                ("system", CODER_SYSTEM_PROMPT),
+                ("system", prompt_override("coder", CODER_SYSTEM_PROMPT)),
                 ("human", human_msg),
             ],
             _CODER_MAX_TOKENS,
@@ -523,11 +603,12 @@ async def fix_code(state: SceneState) -> dict[str, Any]:
         state.get("visual_description") or "",
         state["error"] or "",
     )
+    fixer_human += cue_prompt(state.get("narration_cues", []))
     response = await llm_with_retry(
         fixer_llm(state["attempts"]),
         _fit_to_budget(
             [
-                ("system", FIXER_SYSTEM_PROMPT),
+                ("system", prompt_override("fixer", FIXER_SYSTEM_PROMPT)),
                 ("human", fixer_human),
             ],
             _FIXER_MAX_TOKENS,
@@ -621,7 +702,9 @@ async def merge_node(state: SceneState) -> dict[str, Any]:
             from app.pipeline.video import merge_with_captions
 
             duration = await merge_with_captions(
-                state["video_path"], state["narration"], out
+                state["video_path"], state["narration"], out,
+                **({"cues": state["narration_cues"], "duration": state.get("audio_duration")}
+                   if state.get("narration_cues") else {}),
             )
     except Exception as e:  # noqa: BLE001
         # Last resort: ship the raw animation rather than losing the scene
@@ -693,116 +776,6 @@ async def fallback_codegen(state: SceneState) -> dict[str, Any]:
     logger.warning("scene %s: spec path failed, falling back to raw codegen", state["scene_id"])
     result = await generate_code(state)
     return {**result, "fell_back": True, "spec_json": None}
-
-
-def build_scene_graph():
-    g = StateGraph(SceneState)
-    g.add_node("tts", synth_tts)
-    g.add_node("specgen", generate_spec)
-    g.add_node("mathcheck", mathcheck)
-    g.add_node("codegen", generate_code)
-    g.add_node("fallback_codegen", fallback_codegen)
-    g.add_node("fix", fix_code)
-    g.add_node("render", render_node)
-    g.add_node("critique", critique_node)
-    g.add_node("merge", merge_node)
-    g.add_node("accept", accept_node)
-    g.add_node("fail", fail_node)
-
-    def entry(state: SceneState):
-        settings = get_settings()
-        if settings.tts_enabled:
-            return "tts"
-        return "specgen" if settings.codegen_mode == "spec" else "codegen"
-
-    def after_tts(state: SceneState):
-        return "specgen" if get_settings().codegen_mode == "spec" else "codegen"
-
-    g.set_conditional_entry_point(
-        entry,
-        {"tts": "tts", "specgen": "specgen", "codegen": "codegen"},
-    )
-    g.add_conditional_edges(
-        "tts", after_tts, {"specgen": "specgen", "codegen": "codegen"}
-    )
-    g.add_edge("specgen", "mathcheck")
-    g.add_edge("mathcheck", "render")
-    g.add_edge("codegen", "render")
-    g.add_edge("fix", "render")
-    g.add_edge("fallback_codegen", "render")
-    g.add_conditional_edges(
-        "render",
-        after_render,
-        {"merge": "merge", "fix": "fix", "fail": "fail", "fallback_codegen": "fallback_codegen"},
-    )
-    g.add_conditional_edges(
-        "merge", after_merge, {"critique": "critique", "fail": "fail"}
-    )
-    g.add_conditional_edges(
-        "critique",
-        after_critique,
-        {"accept": "accept", "fix": "fix", "fail": "fail"},
-    )
-    g.add_edge("accept", END)
-    g.add_edge("fail", END)
-    return g.compile()
-
-
-SCENE_GRAPH = build_scene_graph()
-
-
-async def run_scene(
-    project_id: str,
-    scene_id: str,
-    scene_idx: int,
-    title: str,
-    narration: str,
-    visual_description: str,
-    context: str = "",
-    project_topic: str = "",
-    on_update: Callable[[dict], Awaitable[None]] | None = None,
-) -> tuple[SceneResult, list[dict]]:
-    """Run the scene pipeline. Returns (result, step_events)."""
-    events: list[dict] = []
-    initial: SceneState = {
-        "project_id": project_id,
-        "scene_id": scene_id,
-        "scene_idx": scene_idx,
-        "title": title,
-        "narration": narration,
-        "visual_description": visual_description,
-        "context": context,
-        "project_topic": project_topic,
-        "audio_path": None,
-        "audio_duration": None,
-        "muted": False,
-        "code": None,
-        "error": None,
-        "attempts": 0,
-        "status": "pending",
-        "video_path": None,
-        "duration_s": None,
-        "fell_back": False,
-        "critiqued": False,
-        "qa_attempts": 0,
-        "qa_exhausted": False,
-        "spec_json": None,
-        "treatment_md": None,
-    }
-
-    final_state: SceneState = {**initial}
-    async for chunk in SCENE_GRAPH.astream(initial, stream_mode="updates"):
-        for node_name, update in chunk.items():
-            # LangGraph emits {node_name: None} when a node returns an empty
-            # update; skip it rather than crashing.
-            if not update:
-                continue
-            events.append({"node": node_name, **update})
-            final_state.update(update)
-            if on_update:
-                await on_update({"node": node_name, "update": update})
-
-    return _as_result(final_state, events), events
 
 
 def _as_result(state: dict, events: list[dict]) -> SceneResult:

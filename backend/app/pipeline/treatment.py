@@ -238,10 +238,17 @@ def generate_treatment(
         lines.append("| # | Phase Name | Duration | Description |")
         lines.append("|---|-----------|----------|-------------|")
         total_actions = sum(len(b.actions) for b in beats)
+        beat_ends = spec.beat_ends or []
+        timed = len(beat_ends) == len(beats)
+        previous = 0.0
         for i, beat in enumerate(beats):
             beat_actions = len(beat.actions) or 1
             beat_dur = duration * (beat_actions / max(total_actions, 1))
-            beat_dur = max(beat_dur, 1.0)
+            if timed:
+                beat_dur = beat_ends[i] - previous
+                previous = beat_ends[i]
+            else:
+                beat_dur = max(beat_dur, 1.0)
             name = _generate_beat_name(i, [a.model_dump() for a in beat.actions])
             desc = beat.description or "; ".join(
                 _action_summary(a.model_dump()) for a in beat.actions[:4]

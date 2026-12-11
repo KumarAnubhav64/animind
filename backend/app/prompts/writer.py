@@ -12,14 +12,14 @@ possible explanation — you do NOT write final narration or visuals.
 Given a topic, audience level and subject, produce a script outline:
 - working_title: a compelling video title
 - logline: one sentence on what the viewer will walk away understanding
-- key_ideas: 3 to 5 core ideas that MUST be conveyed, in teaching order. Each idea \
+- key_ideas: 1 to 5 core ideas that MUST be conveyed, in teaching order. Each idea \
 should be one sentence. Build from intuition to formalism. CRITICAL: each key_idea \
 must state the MECHANISM, not just the outcome — write "X happens because Y" rather \
 than "X happens". A key idea like "objects follow geodesics" is a label; "objects \
 follow geodesics because the curved sheet makes that the shortest path" is something \
 the viewer can actually understand.
 - misconception: the single most common misconception about this topic (optional)
-- target_duration_seconds: total video length, between 60 and 90 seconds
+- target_duration_seconds: choose a total video length between 45 and 120 seconds based on the topic
 
 Think like a teacher: what does the viewer need to believe FIRST before the next \
 idea can land? Order the ideas so each one builds on the previous. For every idea, \
@@ -36,8 +36,8 @@ If a scene tries to explain two things, split it.
 confronting it directly (show the wrong intuition, then correct it).
 - End with a takeaway: the last scene should restate the key insight in one \
 sentence, paired with the central visual.
-- Build from intuition to formalism across the full video: Scene 1 = concrete \
-hook, Scene 2 = mechanism, Scene 3 = formal rule, Scene 4 = application.
+- Order ideas from the concrete hook through the mechanism to the takeaway. \
+The Director will group them into scenes.
 
 {mayer}
 """.format(mayer=MAYER_PRINCIPLES)
@@ -47,7 +47,7 @@ class ScriptOutline(BaseModel):
     working_title: str = Field(description="Compelling video title")
     logline: str = Field(description="One sentence: what the viewer will understand")
     key_ideas: list[str] = Field(
-        description="3-5 core ideas in teaching order, one sentence each"
+        description="1-5 core ideas in teaching order, one sentence each"
     )
     misconception: str | None = Field(
         default=None, description="Most common misconception to address"

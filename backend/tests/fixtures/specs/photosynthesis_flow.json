@@ -1,0 +1,61 @@
+{
+  "title": "Photosynthesis: light in, sugar out",
+  "layout": {
+    "regions": [
+      {"name": "inputs", "area": "left", "description": "sunlight, water and CO2", "at": [-3.4, -0.4]},
+      {"name": "leaf_area", "area": "center", "description": "the leaf", "at": [0.0, -0.4]},
+      {"name": "outputs", "area": "right", "description": "glucose and oxygen", "at": [3.4, -0.4]},
+      {"name": "equation_band", "area": "bottom", "description": "balanced equation", "at": [0.0, -1.9]}
+    ],
+    "notes": "Inputs flow left to right through the leaf."
+  },
+  "beats": [
+    {
+      "description": "Title and the leaf as the factory",
+      "actions": [
+        {"op": "set_title", "text": "Photosynthesis: light in, sugar out"},
+        {"op": "add_shape", "id": "leaf", "shape": "circle", "color": "green", "region": "leaf_area", "scale": 1.2},
+        {"op": "label", "id": "leaf_lbl", "text": "chloroplast", "target": "leaf", "color": "green"}
+      ]
+    },
+    {
+      "description": "Inputs arrive from the left",
+      "actions": [
+        {"op": "add_text", "id": "inputs_txt", "text": "sunlight + water + carbon dioxide", "region": "inputs", "color": "yellow"},
+        {"op": "connect", "id": "in_arrow", "from": "inputs_txt", "to": "leaf", "color": "yellow"},
+        {"op": "pulse", "target": "leaf"},
+        {"op": "wait", "seconds": 1.5}
+      ]
+    },
+    {
+      "description": "Outputs leave to the right",
+      "actions": [
+        {"op": "add_text", "id": "outputs_txt", "text": "glucose + oxygen", "region": "outputs", "color": "teal"},
+        {"op": "connect", "id": "out_arrow", "from": "leaf", "to": "outputs_txt", "color": "teal"},
+        {"op": "animate", "target": "outputs_txt", "anim": "indicate"},
+        {"op": "label", "id": "o2_note", "text": "released to air", "target": "outputs_txt", "direction": "down"}
+      ]
+    },
+    {
+      "description": "The balanced equation",
+      "actions": [
+        {"op": "add_equation", "id": "eq", "tex": "6CO_2 + 6H_2O \\rightarrow C_6H_{12}O_6 + 6O_2", "region": "equation_band"},
+        {"op": "transform", "id": "eq", "tex": "\\text{light energy} \\rightarrow \\text{chemical energy}"},
+        {"op": "animate", "target": "eq", "anim": "circumscribe"},
+        {"op": "wait", "seconds": 2.0}
+      ]
+    },
+    {
+      "description": "Rate rises with light, then levels off",
+      "actions": [
+        {"op": "clear"},
+        {"op": "add_axes", "id": "ax", "region": "left", "x_range": [0, 10, 2], "y_range": [0, 5, 1]},
+        {"op": "add_curve", "id": "rate", "target": "ax", "expr": "5*(1-exp(-0.5*x))", "color": "yellow"},
+        {"op": "add_bars", "id": "yield_bars", "region": "right", "values": [1.0, 2.5, 3.8, 4.4], "color": "green"},
+        {"op": "move", "id": "yield_bars", "at": [3.6, -0.2], "seconds": 1.5},
+        {"op": "remove", "target": "yield_bars"},
+        {"op": "wait", "seconds": 1.0}
+      ]
+    }
+  ]
+}

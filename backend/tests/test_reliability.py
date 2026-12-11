@@ -100,6 +100,37 @@ def test_renderer_normalizes_numpy_direction_rotation_and_rejects_placeholder():
     assert video is None
 
 
+def test_normalize_injects_layout_helpers_only_when_called_and_undefined():
+    # Raw LLM code that CALLS the helpers (as HOUSE_STYLE teaches) but never
+    # defines them gets the shared definitions prepended.
+    raw = (
+        "from manim import *\n\n"
+        "class VideoScene(Scene):\n"
+        "    def construct(self):\n"
+        "        c = Circle(radius=2).move_to([-3.0, 0, 0])\n"
+        "        _keep_in_frame(c)\n"
+        "        self.play(Create(c), run_time=2)\n"
+    )
+    out = normalize_manim_code(raw)
+    assert "def _keep_in_frame(m):" in out
+    assert out.index("def _keep_in_frame(m):") < out.index("class VideoScene")
+    # Idempotent: a second pass must not duplicate the prelude.
+    assert normalize_manim_code(out) == out
+    # Code that ships its own definitions (spec-compiled) is untouched.
+    compiled = (
+        "from manim import *\n\n"
+        "def _fit(m, max_width, max_height, fill=False):\n"
+        "    return m\n\n\n"
+        "class VideoScene(Scene):\n"
+        "    def construct(self):\n"
+        "        _fit(Circle(), 5.55, 3.05, True)\n"
+    )
+    assert normalize_manim_code(compiled) == compiled
+    # Code with no helper references gains no prelude.
+    plain = "from manim import *\n\nclass VideoScene(Scene):\n    pass\n"
+    assert normalize_manim_code(plain) == plain
+
+
 def test_preflight_rejects_repeated_untransformed_triangles():
     assert "transformation" in (preflight_visual_code("Circle()\n" + "Triangle()\n" * 4) or "")
 
@@ -577,11 +608,17 @@ def test_vision_qa_second_rejection_routes_to_failure():
     assert after_critique({"qa_exhausted": False, "error": None}) == "accept"
 
 
-def test_scene_graph_contains_qa_failure_route():
-    from app.agents.scene_graph import SCENE_GRAPH
+def test_default_workflow_routes_qa_gave_up_to_fail_scene():
+    from app.workflow.compiler import RunContext, compile_scope
+    from app.workflow.store import load_default_workflow
 
-    routes = SCENE_GRAPH.get_graph().edges
-    assert any(edge.source == "critique" and edge.target == "fail" for edge in routes)
+    wf = load_default_workflow()
+    assert any(
+        e.source == "vision_qa" and e.source_branch == "gave_up" and e.target == "fail_scene"
+        for e in wf.edges
+    )
+    routes = compile_scope(wf, "scene", RunContext(project_id=None)).get_graph().edges
+    assert any(edge.source == "vision_qa" and edge.target == "fail_scene" for edge in routes)
 
 
 def test_daily_token_cap_uses_fallback_once(monkeypatch):
@@ -601,7 +638,7 @@ def test_daily_token_cap_uses_fallback_once(monkeypatch):
 
     llm = DailyCappedLLM()
     fallback = FallbackLLM()
-    monkeypatch.setattr("app.agents.scene_graph.fallback_llm", lambda: fallback)
+    monkeypatch.setattr("app.agents.llm._groq", lambda *_a, **_k: fallback)
     result = asyncio.run(
         llm_with_retry(llm, [("human", "test")], attempts=4, wait_s=0)
     )

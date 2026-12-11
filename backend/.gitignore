@@ -3,3 +3,6 @@ media/
 *.db
 __pycache__/
 .venv/
+*.log
+*.db-wal
+*.db-shm

@@ -1,0 +1,123 @@
+{
+  "title": "Archimedes' principle",
+  "layout": {
+    "regions": [
+      {
+        "name": "water_area",
+        "area": "center",
+        "description": "",
+        "at": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "left_area",
+        "area": "left",
+        "description": "",
+        "at": [
+          -3.4,
+          0.0
+        ]
+      },
+      {
+        "name": "right_area",
+        "area": "right",
+        "description": "",
+        "at": [
+          3.4,
+          0.0
+        ]
+      },
+      {
+        "name": "top_area",
+        "area": "top",
+        "description": "",
+        "at": [
+          0.0,
+          2.2
+        ]
+      },
+      {
+        "name": "bottom_area",
+        "area": "bottom",
+        "description": "",
+        "at": [
+          0.0,
+          -2.2
+        ]
+      }
+    ],
+    "notes": ""
+  },
+  "beats": [
+    {
+      "description": "Title and water column with submerged block",
+      "actions": [
+        {
+          "op": "set_title",
+          "text": "Archimedes' principle"
+        },
+        {
+          "op": "add_shape",
+          "id": "water",
+          "shape": "square",
+          "color": "blue",
+          "region": "water_area",
+          "scale": 3.5,
+          "anim": "fade_in"
+        },
+        {
+          "op": "add_shape",
+          "id": "block",
+          "shape": "square",
+          "color": "blue",
+          "region": "left_area",
+          "at": [
+            -2.0,
+            -0.6
+          ],
+          "scale": 2.0,
+          "anim": "fade_in"
+        }
+      ]
+    },
+    {
+      "description": "Show pressure arrows on the submerged side of the block",
+      "actions": [
+        {
+          "op": "add_shape",
+          "id": "arrow1",
+          "shape": "arrow",
+          "color": "red",
+          "region": "left_area",
+          "at": [
+            -2.0,
+            -0.2
+          ],
+          "scale": 0.8,
+          "anim": "fade_in"
+        },
+        {
+          "op": "rotate",
+          "id": "arrow1",
+          "seconds": 1.0,
+          "turns": -0.25
+        },
+        {
+          "op": "add_shape",
+          "id": "arrow2",
+          "shape": "arrow",
+          "color": "red",
+          "region": "left_area",
+          "at": [
+            -2.0,
+            -0.6
+          ],
+          "scale": 0.8,
+          "anim": "fade_in"
+        }
+      ]
+    }
+  ]
+}

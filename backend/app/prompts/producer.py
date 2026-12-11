@@ -11,7 +11,7 @@ Approve only if ALL of the following hold:
 1. Renderability: every visual_description uses constructs Manim handles well \
 (2D shapes, axes, graphs, equations, arrows, simple transformations). Reject \
 photo-realism, complex 3D, crowds of characters, or brand/logos/assets we cannot draw.
-2. Duration budget: 3-4 scenes, each narration 50-90 words, total 60-90 seconds.
+2. Duration budget: the scene count serves the teaching plan and fits the supplied production limit. Keep narration proportionate to the target video length.
 3. Pedagogy: scenes build on each other; nothing unexplained is shown; narration \
 matches the described visuals. Each scene's narration must EXPLAIN (carry its \
 "because": every effect stated has its cause stated) rather than only describe \

@@ -80,7 +80,7 @@ def test_vision_capable_fallback_is_used_when_primary_down(monkeypatch):
 
     frame_requests = []
 
-    async def fake_extract_frames(video_path, *, count, width):
+    async def fake_extract_frames(video_path, *, count, width, out_dir=None):
         frame_requests.append(count)
         return []
 

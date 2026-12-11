@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!app/
+!app/**
+!assets/
+!assets/**
+!scripts/
+!scripts/install_kokoro.py
+**/__pycache__/

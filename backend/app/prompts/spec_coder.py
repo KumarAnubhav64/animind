@@ -144,13 +144,13 @@ GOOD SceneSpec (arrow spins via rotate — a rotating diagram, not a frozen slid
     ]
   },
   "beats": [
-    {"actions": [
+    {"description": "A circle with a spinning radius arrow on it", "actions": [
       {"op": "set_title", "text": "The Spinning Arrow"},
       {"op": "add_shape", "id": "unit_circle", "shape": "circle", "color": "blue", "region": "circle_area"},
       {"op": "add_shape", "id": "vector", "shape": "dot", "color": "yellow", "at": [-2.4, 0], "scale": 1.8},
       {"op": "connect", "id": "radius", "from": "unit_circle", "to": "vector", "color": "yellow"}
     ]},
-    {"actions": [
+    {"description": "The arrow spins; its motion IS e to the i omega t", "actions": [
       {"op": "rotate", "id": "vector", "turns": 2, "seconds": 4},
       {"op": "add_equation", "id": "e_label", "tex": "e^{i\\omega t}", "color": "white", "at": [3.4, 0], "scale": 1.6}
     ]}
@@ -172,6 +172,7 @@ def spec_coder_user_prompt(
     audio_duration_s: float | None,
     context: str = "",
     muted: bool = False,
+    recent_specs: str = "",
 ) -> str:
     duration = (
         f"{audio_duration_s:.1f} seconds"
@@ -195,6 +196,20 @@ def spec_coder_user_prompt(
             f"{context[:1500]}\n"
             f"{'='*60}\n"
         )
+    recent_block = ""
+    if recent_specs:
+        recent_block = (
+            f"\n{'='*60}\n"
+            f"MOST RECENT SCENE SPEC(S) — raw JSON, the authoritative starting point. "
+            f"Each scene compiles into its own fresh Manim video, so this scene must "
+            f"RE-ESTABLISH anything that visually continues: keep the SAME ids, colors, "
+            f"shapes, and layout region names the previous spec used, and mirror where "
+            f"the last scene left its diagram (its end state is summarized above). If "
+            f"this scene opens a genuinely new topic, treat the JSON below as a style "
+            f"reference for consistent visual language.\n"
+            f"{recent_specs}\n"
+            f"{'='*60}\n"
+        )
     spatial_hints = ""
     desc_lower = (visual_description or "").lower()
     spatial_keywords = {
@@ -213,6 +228,7 @@ def spec_coder_user_prompt(
         f"Narration audio duration: {duration} — pace beats to fill it.\n"
         f"{muted_note}"
         f"{continuity}"
+        f"{recent_block}"
         f"{spatial_hints}\n"
         "Step 1: Define your layout regions (the spatial blueprint).\n"
         "Step 2: Write the beats with actions placed within those regions.\n"
