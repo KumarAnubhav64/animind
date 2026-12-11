@@ -13,8 +13,15 @@ caption (a short explanation of what changed), camera (wide, close_up, or pan),
 and optional emphasis (the one-based index of the term that matters).
 Start wide. Use close_up for the key operation, pan when moving to a new result,
 and wide when returning to the overview. Set emphasis on the shot that isolates
-the key quantity; the renderer always zooms in on an emphasized term. Ordinary diagram scenes should omit
-equation_shots. Prefer a separate diagram scene for a graph or physical example.
+the key quantity; a wide shot with an emphasized term becomes a close-up.
+An equation_shots scene still needs a picture. Its visual_description must
+describe a concrete picture of the quantities being calculated, such as bars
+whose heights are the balances, stacks of coins, a number line, or areas, as
+the main visual (left or center), and say that each equation appears beside it
+(right side or below) when the narration reaches it. Grow or change the
+picture as each step's result arrives, for example a new bar for each year or
+a small highlighted slice for the extra interest. Never describe a scene as
+equations alone.
 For example, a shot can use ["0.10", "\\times", "10", "=", "1"] to isolate
 the extra dollar earned by the previous year's interest. Use plain arithmetic
 and common math commands such as \\frac, \\sqrt, \\times, and \\approx.
