@@ -85,6 +85,10 @@ irrelevant or wrong visual means the scene is not teaching, which is a hard FAIL
 The screenshots are chronological samples (opening, middle, closing). An object may \
 be absent from an early build frame; judge whether the intended visual argument \
 appears by the closing frame and whether the progression matches the narration.
+Frames are taken at still moments, but an animation can still be mid-way: a \
+partly written word or a shape still fading in is not a defect. An object that \
+appeared in an earlier frame and was later cleared for the next idea is not \
+missing; judge whether each idea is shown while the narration covers it.
 """
 
 
@@ -310,7 +314,9 @@ The frames are chronological, left to right and then top to bottom. First descri
 what is visible. Then judge each item using the frames where its objects or concept
 should be visible. Object IDs identify intended objects and may never appear as labels.
 Use pass for visible support, fail for clear visual evidence of a mismatch, and
-uncertain when the sampled frames do not give enough evidence. Explain each judgment
+uncertain when the sampled frames do not give enough evidence. A partly written
+word or a shape still fading in is an animation in progress, not a defect, and an
+object shown in an earlier frame and later cleared is not missing. Explain each judgment
 with a short visible observation and cite a frame number whenever possible.
 Return only JSON with this structure:
 {"description": "what is visible", "results": [{"item_id": "c1",

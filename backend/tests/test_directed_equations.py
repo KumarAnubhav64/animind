@@ -19,7 +19,7 @@ def test_director_equations_accept_only_supported_math(command):
 
 
 @pytest.mark.render
-@pytest.mark.parametrize("node", [SpecCoderNode(), SpecCoderKitsNode()])
+@pytest.mark.parametrize("node", [SpecCoderKitsNode()])
 def test_spec_coder_compiles_directors_camera_shots(node, tmp_path):
     shots = [
         {"terms": ["100", "+", "10", "=", "110"], "caption": "Year one", "camera": "wide"},
@@ -48,6 +48,25 @@ def test_spec_coder_compiles_directors_camera_shots(node, tmp_path):
     assert centers[1] < centers[0] < centers[2]
     assert centers[3] == pytest.approx(0)
     assert not [d for d in check_layout(probe, relations_from_spec(spec)) if d.severity == "blocking"]
+
+
+def test_default_coder_draws_the_picture_with_the_equations_beside_it(monkeypatch):
+    from app.workflow.nodes import spec_coder
+
+    seen = {}
+
+    async def generate_spec(state):
+        seen.update(state)
+        return {"spec_json": "{}", "code": "pass"}
+
+    monkeypatch.setattr(spec_coder.scene_graph, "generate_spec", generate_spec)
+    shots = [{"terms": ["100", r"\times", "1.1", "=", "110"], "caption": "Year one"},
+             {"terms": ["110", r"\times", "1.1", "=", "121"], "caption": "Year two"}]
+    state = {"title": "Growth", "visual_description": "A balance bar grows.", "equation_shots": shots}
+    result = asyncio.run(SpecCoderNode().run(state, {}, NodeContext(graph_node_id="spec_coder", visit=1)))
+    assert result["spec_path"] is True and seen["equation_shots"] is None
+    assert seen["visual_description"].startswith("A balance bar grows.")
+    assert "$110 \\times 1.1 = 121$" in seen["visual_description"]
 
 
 @pytest.mark.parametrize(("term", "expected"), [

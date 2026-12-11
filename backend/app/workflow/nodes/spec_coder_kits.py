@@ -27,7 +27,13 @@ bars, areas or tokens, a worked example on specific items (cards, coins, a
 number line), or a geometric construction, and no kit draws that. A kit that
 would only restate the narration as words in boxes or bullet points (pipeline,
 comparison or labelled_diagram holding sentences) is not a fit for such a brief.
+The equations and key_points kits draw only text, so choose custom for every
+scene; the free renderer still shows the worked equations beside its picture.
 """
+
+# Kits that put only text on screen. In Smart they never carry a scene alone: the
+# free renderer draws the picture and still gets the scene's equation shots.
+TEXT_ONLY_KITS = frozenset({"equations", "key_points"})
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +57,7 @@ async def compile_kit_choice(
                 model, [("system", system), ("human", request + feedback)], KitDraft,
                 attempts=2, project_id=state.get("project_id") or ctx.project_id, method="json_mode",
             )
-            if allow_custom and draft.kit.strip().lower() == "custom":
+            if allow_custom and draft.kit.strip().lower() in {"custom", *TEXT_ONLY_KITS}:
                 return None
             spec = pace_spec(draft.to_spec(title, duration), cues, duration)
             if issues := spec.validate_ids():
@@ -74,6 +80,10 @@ class SpecCoderKitsNode(SpecCoderV2Node):
     )
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
+        allow_custom = bool(params.get("allow_custom"))
+        if allow_custom and state.get("equation_shots"):
+            # Smart: a worked calculation gets a picture, so free drawing shows both.
+            return {"kit_custom": True, "spec_failed": False}
         if directed := await compile_directed_equations(state, ctx):
             return directed
         project_id = state.get("project_id") or ctx.project_id
@@ -82,7 +92,6 @@ class SpecCoderKitsNode(SpecCoderV2Node):
         visual = state.get("visual_description") or ""
         request = f"Scene title: {title}\nNarration: {narration}\nVisual brief: {visual}"
         system = prompt_override(self.type, SPEC_CODER_KITS_SYSTEM_PROMPT)
-        allow_custom = bool(params.get("allow_custom"))
         if allow_custom:
             system += CUSTOM_RULE
         try:

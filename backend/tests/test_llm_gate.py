@@ -111,13 +111,13 @@ def test_when_every_provider_is_blocked_each_is_tried_once_more(monkeypatch):
     import time
     monkeypatch.setattr(llm.ChatOpenAI, "_agenerate", fake_agenerate)
     # Both providers were blocked by earlier calls; the backup's block was a mistake.
-    monkeypatch.setattr(llm, "_DEAD_PROVIDERS", {"http://primary/v1": time.monotonic() + 999,
-                                                 "http://backup/v1": time.monotonic() + 999})
+    primary, backup = llm._provider_id("http://primary/v1", "k"), llm._provider_id("http://backup/v1", "k2")
+    monkeypatch.setattr(llm, "_DEAD_PROVIDERS", {primary: time.monotonic() + 999, backup: time.monotonic() + 999})
     monkeypatch.setattr(llm, "_llm_fallbacks", lambda: [{"base_url": "http://backup/v1", "api_key": "k2", "model": "b"}])
     client = llm.gated_chat_openai(model="main", api_key="k", base_url="http://primary/v1")
     assert asyncio.run(client.ainvoke("hi")).content == "ok"
     assert calls == ["http://primary/v1", "http://backup/v1"]
-    assert "http://backup/v1" not in llm._DEAD_PROVIDERS
+    assert backup not in llm._DEAD_PROVIDERS
 
 
 def test_final_error_names_each_provider_and_its_reason(monkeypatch):
@@ -194,7 +194,7 @@ def test_too_large_request_skips_to_the_next_provider_without_blocking_it(monkey
     client = llm.gated_chat_openai(model="main", api_key="k", base_url="http://primary/v1")
     assert asyncio.run(client.ainvoke("hi")).content == "ok"
     assert calls == ["http://primary/v1", "http://backup/v1"]
-    assert "http://primary/v1" not in llm._DEAD_PROVIDERS
+    assert llm._provider_id("http://primary/v1", "k") not in llm._DEAD_PROVIDERS
 
 
 def test_cooldown_reads_groq_style_retry_hint():
@@ -290,3 +290,25 @@ def test_structured_calls_send_a_non_strict_schema_and_validate_locally(monkeypa
     (fmt,) = seen
     assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"] is False
     assert fmt["json_schema"]["schema"]["required"] == ["kit", "slots"]
+
+
+def test_a_second_key_on_the_same_gateway_is_its_own_provider(monkeypatch):
+    # A backup Coarena key shares the main key's URL but has its own daily quota.
+    calls = []
+
+    async def fake_agenerate(self, *args, **kwargs):
+        key = self.openai_api_key.get_secret_value()
+        calls.append(key)
+        if key == "main-key":
+            raise _QuotaError()
+        return _ok()
+
+    monkeypatch.setattr(llm.ChatOpenAI, "_agenerate", fake_agenerate)
+    monkeypatch.setattr(llm, "_DEAD_PROVIDERS", {})
+    monkeypatch.setattr(llm, "_llm_fallbacks", lambda: [
+        {"base_url": "http://gateway/v1", "api_key": "backup-key", "model": "m"}])
+    client = llm.gated_chat_openai(model="m", api_key="main-key", base_url="http://gateway/v1")
+    assert asyncio.run(client.ainvoke("hi")).content == "ok"
+    assert asyncio.run(client.ainvoke("hi")).content == "ok"
+    # Only the exhausted key is skipped on the next call.
+    assert calls == ["main-key", "backup-key", "backup-key"]

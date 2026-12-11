@@ -64,3 +64,52 @@ def test_kit_coder_hands_a_scene_to_free_drawing_only_when_allowed(monkeypatch):
     assert allowed["kit_custom"] is True and node.choose_branch(allowed, {}, ctx) == "custom"
     refused = asyncio.run(node.run(state, {"allow_custom": False}, ctx))
     assert refused["spec_failed"] is True and node.choose_branch(refused, {}, ctx) == "failed"
+
+
+def test_smart_sends_text_only_kits_to_free_drawing(monkeypatch):
+    """Equations or bullets alone leave the screen with no picture; Smart draws one instead."""
+    from app.workflow.nodes import spec_coder_kits
+    from app.workflow.types import NodeContext
+
+    async def equations_choice(*args, **kwargs):
+        return KitDraft(kit="equations", slots={"steps": [{"latex": "100 \\times 1.1 = 110"}]})
+
+    monkeypatch.setattr(spec_coder_kits, "structured_call", equations_choice)
+    monkeypatch.setattr(spec_coder_kits, "spec_llm", lambda: None)
+    node = spec_coder_kits.SpecCoderKitsNode()
+    ctx = NodeContext(graph_node_id="spec_coder_kits", visit=1, project_id="p")
+    state = {"title": "Year one", "narration": "100 times 1.1 is 110.", "visual_description": "Balance bar grows."}
+
+    smart = asyncio.run(node.run(state, {"allow_custom": True}, ctx))
+    assert smart["kit_custom"] is True and node.choose_branch(smart, {}, ctx) == "custom"
+
+
+SHOTS = [{"terms": ["0.10", "\\times", "100", "=", "10"], "caption": "Year one interest"},
+         {"terms": ["110", "\\times", "1.10", "=", "121"], "caption": "Year two balance"}]
+
+
+def test_equation_shots_are_drawn_beside_the_picture_not_instead_of_it():
+    from app.workflow.nodes._directed_equations import brief_with_equations
+
+    state = {"visual_description": "A bar for the balance grows each year.", "equation_shots": SHOTS}
+    folded = brief_with_equations(state)
+    assert folded["equation_shots"] is None
+    assert folded["visual_description"].startswith("A bar for the balance grows each year.")
+    assert "1. $0.10 \\times 100 = 10$ (Year one interest)" in folded["visual_description"]
+    assert "2. $110 \\times 1.10 = 121$" in folded["visual_description"]
+    assert brief_with_equations({"visual_description": "x"}) == {"visual_description": "x"}
+
+
+def test_smart_draws_a_worked_calculation_freely(monkeypatch):
+    from app.workflow.nodes import spec_coder_kits
+    from app.workflow.types import NodeContext
+
+    async def must_not_render_equations_only(*args, **kwargs):
+        raise AssertionError("Smart must not render an equations-only scene")
+
+    monkeypatch.setattr(spec_coder_kits, "compile_directed_equations", must_not_render_equations_only)
+    node = spec_coder_kits.SpecCoderKitsNode()
+    ctx = NodeContext(graph_node_id="spec_coder_kits", visit=1, project_id="p")
+    state = {"title": "Year two", "narration": "n", "visual_description": "Bars.", "equation_shots": SHOTS}
+    out = asyncio.run(node.run(state, {"allow_custom": True}, ctx))
+    assert out["kit_custom"] is True and node.choose_branch(out, {}, ctx) == "custom"

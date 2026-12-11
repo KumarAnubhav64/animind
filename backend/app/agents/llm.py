@@ -164,6 +164,15 @@ def _too_large(error: Exception) -> bool:
     return _status(error) == 413 or "request too large" in text or "context_length_exceeded" in text
 
 
+def _provider_id(base_url: str, api_key) -> str:
+    """One provider per (gateway, key): a backup key on the same gateway has its
+    own daily quota. The key is hashed so it never reaches logs."""
+    import hashlib
+
+    secret = api_key.get_secret_value() if hasattr(api_key, "get_secret_value") else str(api_key or "")
+    return f"{base_url}#{hashlib.sha256(secret.encode()).hexdigest()[:8]}"
+
+
 def _provider_alive(base_url: str) -> bool:
     until = _DEAD_PROVIDERS.get(base_url)
     return until is None or until <= time.monotonic()
@@ -205,13 +214,15 @@ class GatedChatOpenAI(ChatOpenAI):
         return client
 
     def _chain(self):
-        seen = {str(self.openai_api_base)}
-        yield str(self.openai_api_base), self
+        own = _provider_id(str(self.openai_api_base), self.openai_api_key)
+        seen = {own}
+        yield own, self
         for entry in [*self.chain_extra, *_llm_fallbacks()]:
             client = self._fallback_client(entry)
-            if client is not None and entry["base_url"] not in seen:
-                seen.add(entry["base_url"])
-                yield entry["base_url"], client
+            provider = _provider_id(entry["base_url"], entry["api_key"])
+            if client is not None and provider not in seen:
+                seen.add(provider)
+                yield provider, client
 
     async def _agenerate(self, *args, **kw):
         chain = list(self._chain())

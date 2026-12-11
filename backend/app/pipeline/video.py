@@ -138,27 +138,44 @@ async def merge_with_captions(
     )
 
 
+# An animation that runs past its narration is sped up by at most this much; any
+# remainder plays over silence. Trimming it to the audio cut off the scene's ending
+# (a half-written label as the last frame).
+MAX_SPEEDUP = 1.25
+
+
+def merge_timing(video_duration: float, audio_duration: float) -> tuple[float, float]:
+    """(video speed factor, output duration) so the whole animation and narration play."""
+    if video_duration <= audio_duration + 0.25:
+        return 1.0, audio_duration
+    speed = min(MAX_SPEEDUP, video_duration / audio_duration)
+    return speed, max(audio_duration, video_duration / speed)
+
+
 def _merge(video_path: str, audio_path: str, out_path: Path) -> float:
     """Mux narration onto the scene with ffmpeg: hold the last frame while the
-    narration finishes, otherwise trim the video to the audio length. Calling
-    ffmpeg directly is several times faster than re-encoding through MoviePy."""
+    narration finishes; when the animation is longer, speed it up a little and let
+    the rest play over silence, never cutting it off. Calling ffmpeg directly is
+    several times faster than re-encoding through MoviePy."""
     import subprocess
 
     from imageio_ffmpeg import get_ffmpeg_exe
 
     with VideoFileClip(video_path) as video, AudioFileClip(audio_path) as audio:
         video_duration, audio_duration = video.duration, audio.duration
-    hold = max(0.0, audio_duration - video_duration)
+    speed, duration = merge_timing(video_duration, audio_duration)
+    hold = max(0.0, duration - video_duration / speed)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    graph = (f"[0:v]setpts=PTS/{speed:.4f},tpad=stop_mode=clone:stop_duration={hold + 0.1:.3f},"
+             f"fps=24,format=yuv420p[v];[1:a]apad=whole_dur={duration:.3f}[a]")
     command = [
         get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", video_path, "-i", audio_path,
-        "-filter_complex", f"[0:v]tpad=stop_mode=clone:stop_duration={hold + 0.1:.3f},fps=24,format=yuv420p[v]",
-        "-map", "[v]", "-map", "1:a", "-t", f"{audio_duration:.3f}",
+        "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-movflags", "+faststart",
         str(out_path),
     ]
     subprocess.run(command, check=True, capture_output=True)
-    return audio_duration
+    return duration
 
 
 async def merge_audio_video(

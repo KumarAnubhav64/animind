@@ -49,3 +49,25 @@ async def compile_directed_equations(state: dict, ctx: NodeContext) -> dict | No
         "spec_json": spec_json, "code": code, "spec_path": True, "spec_mode": "v2",
         "spec_failed": False, "status": "rendering", "attempts": 1, "treatment_md": treatment,
     }
+
+
+def brief_with_equations(state: dict) -> dict:
+    """Fold the director's equation shots into the visual brief for a free-drawing coder.
+
+    An equations-only render leaves the scene with no picture (a calculation about a
+    balance shows no balance). The free coder instead draws the brief's picture and
+    writes these equations beside it, in narration order.
+    """
+    shots = state.get("equation_shots") or []
+    if not shots:
+        return state
+    lines = []
+    for number, shot in enumerate(shots, 1):
+        shot = shot if isinstance(shot, dict) else shot.model_dump()
+        tex, caption = " ".join(shot.get("terms") or []), shot.get("caption") or ""
+        lines.append(f"{number}. ${tex}$ ({caption})")
+    visual = (state.get("visual_description") or "").rstrip()
+    visual += ("\nDraw the picture above as the main visual, and show these equations one at a time "
+               "beside it (a side panel or under it, never covering it), each appearing when the "
+               "narration says it:\n" + "\n".join(lines))
+    return {**state, "visual_description": visual, "equation_shots": None}
