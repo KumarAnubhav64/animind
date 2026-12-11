@@ -184,30 +184,66 @@ async def merge_audio_video(
     return await asyncio.to_thread(_merge, video_path, audio_path, out_path)
 
 
-def _stitch_ffmpeg(scene_paths: list[str], out_path: Path) -> float | None:
-    """Concatenate scenes with ffmpeg when every scene has an audio track.
-    Returns None when MoviePy should handle it (e.g. caption-only scenes)."""
+def _stitch_ffmpeg(
+    scene_paths: list[str], out_path: Path, *, intro: str | None = None,
+    outro: str | None = None, watermark: str | None = None,
+) -> float | None:
+    """Concatenate intro, scenes and ending with ffmpeg, adding silence for clips
+    without audio and the corner watermark on the scenes (not on intro or ending).
+    Returns None when MoviePy should handle it."""
     import subprocess
 
     from imageio_ffmpeg import get_ffmpeg_exe
 
-    durations, size = [], None
-    for path in scene_paths:
+    from app.pipeline.branding import WATERMARK_HEIGHT, WATERMARK_MARGIN, WATERMARK_OPACITY
+
+    clips = [(path, False) for path in ([intro] if intro else [])]
+    clips += [(path, True) for path in scene_paths]
+    clips += [(path, False) for path in ([outro] if outro else [])]
+    durations, has_audio, size = [], [], None
+    for path, _ in clips:
         with VideoFileClip(path) as clip:
-            if clip.audio is None:
-                return None
-            size = size or clip.size
+            size = size or (clip.size if path in scene_paths else None)
             durations.append(clip.duration)
+            has_audio.append(clip.audio is not None)
+    if size is None:
+        return None
+    if not all(has_audio) and not (intro or outro or watermark):
+        return None
     width, height = size
     inputs, chains = [], []
-    for index, path in enumerate(scene_paths):
+    for index, (path, _) in enumerate(clips):
         inputs += ["-i", path]
+    mark = len(clips)
+    if watermark:
+        inputs += ["-loop", "1", "-i", watermark]
+        side = max(2, int(height * WATERMARK_HEIGHT) // 2 * 2)
+        margin = int(height * WATERMARK_MARGIN)
+        scene_count = sum(is_scene for _, is_scene in clips)
         chains.append(
-            f"[{index}:v]scale={width}:{height},fps=24,format=yuv420p,setsar=1[v{index}];"
-            f"[{index}:a]aresample=44100,aformat=channel_layouts=stereo[a{index}]"
+            f"[{mark}:v]scale=-2:{side},format=rgba,colorchannelmixer=aa={WATERMARK_OPACITY},"
+            f"split={scene_count}" + "".join(f"[wm{i}]" for i in range(scene_count))
         )
-    joined = "".join(f"[v{i}][a{i}]" for i in range(len(scene_paths)))
-    graph = ";".join(chains) + f";{joined}concat=n={len(scene_paths)}:v=1:a=1[v][a]"
+    scene_number = 0
+    for index, (path, is_scene) in enumerate(clips):
+        video = f"[{index}:v]scale={width}:{height},fps=24,format=yuv420p,setsar=1"
+        if watermark and is_scene:
+            chains.append(f"{video}[base{index}]")
+            chains.append(
+                f"[base{index}][wm{scene_number}]overlay=W-w-{margin}:H-h-{margin}:shortest=1,"
+                f"format=yuv420p[v{index}]"
+            )
+            scene_number += 1
+        else:
+            chains.append(f"{video}[v{index}]")
+        if has_audio[index]:
+            chains.append(f"[{index}:a]aresample=44100,aformat=channel_layouts=stereo[a{index}]")
+        else:
+            chains.append(
+                f"anullsrc=r=44100:cl=stereo,atrim=duration={durations[index]:.3f}[a{index}]"
+            )
+    joined = "".join(f"[v{i}][a{i}]" for i in range(len(clips)))
+    graph = ";".join(chains) + f";{joined}concat=n={len(clips)}:v=1:a=1[v][a]"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [get_ffmpeg_exe(), "-y", "-loglevel", "error", *inputs, "-filter_complex", graph,
@@ -218,10 +254,10 @@ def _stitch_ffmpeg(scene_paths: list[str], out_path: Path) -> float | None:
     return sum(durations)
 
 
-def _stitch(scene_paths: list[str], out_path: Path) -> float:
+def _stitch(scene_paths: list[str], out_path: Path, **branding) -> float:
     from moviepy import concatenate_videoclips
 
-    fast = _stitch_ffmpeg(scene_paths, out_path)
+    fast = _stitch_ffmpeg(scene_paths, out_path, **branding)
     if fast is not None:
         return fast
 
@@ -245,5 +281,10 @@ def _stitch(scene_paths: list[str], out_path: Path) -> float:
     return duration
 
 
-async def stitch_scenes(scene_paths: list[str], out_path: Path) -> float:
-    return await asyncio.to_thread(_stitch, scene_paths, out_path)
+async def stitch_scenes(
+    scene_paths: list[str], out_path: Path, *, intro: str | None = None,
+    outro: str | None = None, watermark: str | None = None,
+) -> float:
+    return await asyncio.to_thread(
+        _stitch, scene_paths, out_path, intro=intro, outro=outro, watermark=watermark,
+    )

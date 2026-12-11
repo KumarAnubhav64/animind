@@ -14,7 +14,7 @@ from app.db.repositories import message_repo, project_repo, scene_repo
 from app.pipeline.events import publish
 from app.pipeline.video import stitch_scenes
 from app.services.storyboard_service import for_each_scene_params
-from app.storage import project_dir, resolve_stored, to_stored
+from app.storage import media_root, project_dir, resolve_stored, to_stored
 from app.workflow.registry import get_node_type, load_builtin_nodes
 from app.workflow.runner import run_scene_workflow
 from app.workflow.store import effective_node_param, load_default_workflow, snapshot_for
@@ -664,6 +664,24 @@ async def regenerate_scene(project_id: str, scene_id: str):
         )
 
 
+async def _branding(project_id: str) -> dict[str, str | None]:
+    """Intro, thank-you ending and watermark for the final video (see app/pipeline/branding)."""
+    if not get_settings().branding:
+        return {}
+    from app.pipeline.branding import WATERMARK_PNG, brand_clips
+
+    project = project_repo.get(project_id)
+    intro, outro = await brand_clips(
+        project.topic if project else "", _project_media_dir(project_id) / "branding",
+        media_root() / "_branding",
+    )
+    return {
+        "intro": str(intro) if intro else None,
+        "outro": str(outro) if outro else None,
+        "watermark": str(WATERMARK_PNG) if WATERMARK_PNG.is_file() else None,
+    }
+
+
 async def restitch(project_id: str):
     scenes = scene_repo.list_for_project(project_id)
     if not project_artifacts_ready(project_id):
@@ -674,7 +692,10 @@ async def restitch(project_id: str):
     project_repo.update(project_id, status="stitching")
     await publish(project_id, {"type": "project", "status": "stitching"})
     try:
-        await stitch_scenes([str(resolve_stored(s.video_path)) for s in scenes], temporary_out)
+        branding = await _branding(project_id)
+        await stitch_scenes(
+            [str(resolve_stored(s.video_path)) for s in scenes], temporary_out, **branding,
+        )
         if not temporary_out.is_file() or temporary_out.stat().st_size < 1024:
             raise RuntimeError("stitcher produced an empty final video")
         os.replace(temporary_out, out)

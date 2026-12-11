@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 210" width="220" height="210">
+  <!-- Mochi, the AniMind mascot: an orange tabby cat. Drawn with fills only so Manim and ffmpeg both render it. -->
+  <!-- tail -->
+  <path d="M176 180 C206 176 214 140 196 120 C204 146 192 166 170 168 Z" fill="#F29A4A"/>
+  <!-- ears -->
+  <path d="M40 92 L52 30 L96 64 Z" fill="#F29A4A"/>
+  <path d="M180 92 L168 30 L124 64 Z" fill="#F29A4A"/>
+  <path d="M54 76 L58 44 L82 64 Z" fill="#FFC1CC"/>
+  <path d="M166 76 L162 44 L138 64 Z" fill="#FFC1CC"/>
+  <!-- feet -->
+  <ellipse cx="76" cy="198" rx="20" ry="9" fill="#E08535"/>
+  <ellipse cx="144" cy="198" rx="20" ry="9" fill="#E08535"/>
+  <!-- body/head -->
+  <path d="M110 52 C168 52 194 86 194 128 C194 172 164 198 110 198 C56 198 26 172 26 128 C26 86 52 52 110 52 Z" fill="#F7AE5E"/>
+  <!-- stripes -->
+  <path d="M100 54 L110 76 L120 54 Z" fill="#E08535"/>
+  <path d="M28 120 L50 126 L30 134 Z" fill="#E08535"/>
+  <path d="M192 120 L170 126 L190 134 Z" fill="#E08535"/>
+  <!-- belly -->
+  <ellipse cx="110" cy="176" rx="40" ry="18" fill="#FFE3C2"/>
+  <!-- eyes -->
+  <ellipse cx="80" cy="112" rx="14" ry="16" fill="#FFFFFF"/>
+  <ellipse cx="140" cy="112" rx="14" ry="16" fill="#FFFFFF"/>
+  <ellipse cx="82" cy="115" rx="8" ry="10" fill="#22324A"/>
+  <ellipse cx="138" cy="115" rx="8" ry="10" fill="#22324A"/>
+  <circle cx="85" cy="110" r="3.5" fill="#FFFFFF"/>
+  <circle cx="141" cy="110" r="3.5" fill="#FFFFFF"/>
+  <!-- nose and mouth -->
+  <path d="M104 134 L116 134 L110 141 Z" fill="#E86A7E"/>
+  <path d="M98 144 C102 152 108 150 110 143 C112 150 118 152 122 144 C118 148 112 148 110 141 C108 148 102 148 98 144 Z" fill="#3B2A22"/>
+  <!-- whiskers -->
+  <rect x="36" y="128" width="34" height="2.5" rx="1" fill="#8A5A2E"/>
+  <rect x="150" y="128" width="34" height="2.5" rx="1" fill="#8A5A2E"/>
+  <!-- cheeks -->
+  <ellipse cx="62" cy="140" rx="9" ry="5" fill="#FF8FA3"/>
+  <ellipse cx="158" cy="140" rx="9" ry="5" fill="#FF8FA3"/>
+</svg>
