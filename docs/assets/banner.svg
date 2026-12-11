@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c1c1c"/>
+      <stop offset="1" stop-color="#2a2320"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="360" rx="28" fill="url(#bg)"/>
+  <!-- floating maths -->
+  <g fill="#F7AE5E" opacity="0.22" font-family="Georgia, 'Times New Roman', serif" font-style="italic">
+    <text x="760" y="62" font-size="30">e^(iθ)</text>
+    <text x="960" y="78" font-size="28">∑ aₙ</text>
+    <text x="1120" y="64" font-size="32">π</text>
+    <text x="420" y="330" font-size="24">x² + y² = r²</text>
+    <text x="640" y="330" font-size="24">∫ f(x) dx</text>
+  </g>
+  <!-- bars -->
+  <g opacity="0.45">
+    <rect x="1010" y="306" width="24" height="26" rx="3" fill="#56C2DA"/>
+    <rect x="1042" y="294" width="24" height="38" rx="3" fill="#56C2DA"/>
+    <rect x="1074" y="278" width="24" height="54" rx="3" fill="#56C2DA"/>
+    <rect x="1106" y="258" width="24" height="74" rx="3" fill="#F7AE5E"/>
+  </g>
+  <g transform="translate(70 50) scale(1.25)">
+  
+  
+  <path d="M176 180 C206 176 214 140 196 120 C204 146 192 166 170 168 Z" fill="#F29A4A"/>
+  
+  <path d="M40 92 L52 30 L96 64 Z" fill="#F29A4A"/>
+  <path d="M180 92 L168 30 L124 64 Z" fill="#F29A4A"/>
+  <path d="M54 76 L58 44 L82 64 Z" fill="#FFC1CC"/>
+  <path d="M166 76 L162 44 L138 64 Z" fill="#FFC1CC"/>
+  
+  <ellipse cx="76" cy="198" rx="20" ry="9" fill="#E08535"/>
+  <ellipse cx="144" cy="198" rx="20" ry="9" fill="#E08535"/>
+  
+  <path d="M110 52 C168 52 194 86 194 128 C194 172 164 198 110 198 C56 198 26 172 26 128 C26 86 52 52 110 52 Z" fill="#F7AE5E"/>
+  
+  <path d="M100 54 L110 76 L120 54 Z" fill="#E08535"/>
+  <path d="M28 120 L50 126 L30 134 Z" fill="#E08535"/>
+  <path d="M192 120 L170 126 L190 134 Z" fill="#E08535"/>
+  
+  <ellipse cx="110" cy="176" rx="40" ry="18" fill="#FFE3C2"/>
+  
+  <ellipse cx="80" cy="112" rx="14" ry="16" fill="#FFFFFF"/>
+  <ellipse cx="140" cy="112" rx="14" ry="16" fill="#FFFFFF"/>
+  <ellipse cx="82" cy="115" rx="8" ry="10" fill="#22324A"/>
+  <ellipse cx="138" cy="115" rx="8" ry="10" fill="#22324A"/>
+  <circle cx="85" cy="110" r="3.5" fill="#FFFFFF"/>
+  <circle cx="141" cy="110" r="3.5" fill="#FFFFFF"/>
+  
+  <path d="M104 134 L116 134 L110 141 Z" fill="#E86A7E"/>
+  <path d="M98 144 C102 152 108 150 110 143 C112 150 118 152 122 144 C118 148 112 148 110 141 C108 148 102 148 98 144 Z" fill="#3B2A22"/>
+  
+  <rect x="36" y="128" width="34" height="2.5" rx="1" fill="#8A5A2E"/>
+  <rect x="150" y="128" width="34" height="2.5" rx="1" fill="#8A5A2E"/>
+  
+  <ellipse cx="62" cy="140" rx="9" ry="5" fill="#FF8FA3"/>
+  <ellipse cx="158" cy="140" rx="9" ry="5" fill="#FF8FA3"/>
+</g>
+  <text x="400" y="170" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="92" font-weight="800" fill="#FFFFFF">Ani<tspan fill="#F7AE5E">Mind</tspan></text>
+  <text x="404" y="222" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="30" fill="#D8D2CC">Type a topic. Get a narrated, animated explainer video.</text>
+  <text x="404" y="268" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#9B948E">Multi-agent storyboard · Manim animation · voiceover · visual QA</text>
+</svg>
