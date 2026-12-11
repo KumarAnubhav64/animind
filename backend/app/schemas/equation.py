@@ -94,18 +94,33 @@ def unfinished_shots(storyboard: dict) -> list[str]:
 _NUMBER = r"\$?\d[\d,]*(?:\.\d+)?%?"
 _OPERATOR = r"(?:times|multiplied by|divided by|plus|minus|equals|is|gives|=|×|\*|\+|÷|/)"
 _CALCULATION = re.compile(rf"{_NUMBER}\s*{_OPERATOR}\s*{_NUMBER}(?:\s*{_OPERATOR}\s*{_NUMBER})+", re.IGNORECASE)
-_SHOWS_MATH = re.compile(r"equation|formula|calculation|=|×|\\times", re.IGNORECASE)
+_SPOKEN_CUE = re.compile(r"%|percent|times|multipl|divid|plus|minus|×|÷|=|\*", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _spoken_calculation(narration: str) -> str | None:
+    """A sentence that works through arithmetic aloud: at least three numbers and
+    an arithmetic cue ("10% of $100 is $10", "multiply $110 by 1.10 to reach $121")."""
+    if match := _CALCULATION.search(narration):
+        return match[0]
+    for sentence in _SENTENCE.split(narration):
+        if len(re.findall(_NUMBER, sentence)) >= 3 and _SPOKEN_CUE.search(sentence):
+            return sentence.strip()[:90]
+    return None
 
 
 def unshown_calculations(storyboard: dict) -> list[str]:
-    """Scenes whose narration works through a calculation the visuals never show."""
+    """Scenes whose narration works through a calculation without equation shots.
+
+    The visual brief does not count: Kits ignore it and a drawn caption is not a
+    derivation, so only equation_shots put the spoken steps on screen."""
     issues = []
     for number, scene in enumerate(storyboard.get("scenes", []), 1):
-        if scene.get("equation_shots") or _SHOWS_MATH.search(scene.get("visual_description") or ""):
+        if scene.get("equation_shots"):
             continue
-        if match := _CALCULATION.search(scene.get("narration") or ""):
+        if spoken := _spoken_calculation(scene.get("narration") or ""):
             issues.append(
-                f"Scene {number} narrates the calculation '{match[0]}' but never shows it. "
+                f"Scene {number} narrates the calculation '{spoken}' but never shows it. "
                 "Add equation_shots so viewers see each step as it is spoken."
             )
     return issues

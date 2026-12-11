@@ -67,6 +67,7 @@ def test_sync_inserts_all_builtins_default_unchanged(isolated_storage):
         "Quality v2": _builtin("quality_v2.json"),
         "Direct code": _builtin("direct_code.json"),
         "Kits": _builtin("kits.json"),
+        "Smart": _builtin("smart.json"),
     }
     assert set(first) == set(expected)
     for name, row in first.items():
@@ -314,3 +315,60 @@ def test_kits_spec_failure_uses_safe_kit_once(isolated_storage, monkeypatch, ren
         assert visits[-3:] == [("render", "error"), ("safe_kit", "failed"), ("fail_scene", None)]
     else:
         assert visits[-3:] == QUALITY_ACCEPT
+
+
+# ---------------------------------------------------------------- Smart
+
+SMART_FREE = [("free_coder", "next"), ("free_math_check", "next"), ("free_render", "ok"), ("free_merge", "ok")]
+
+
+def _free_drawing(monkeypatch, *, critique_passes=True):
+    async def choose_custom(self, state, params, ctx):
+        assert params["allow_custom"] is True
+        return {"kit_custom": True, "spec_failed": False}
+
+    async def generate_spec(state):
+        return {"code": "free drawing", "spec_json": None, "spec_path": True}
+
+    async def critique_scene(*args, **kwargs):
+        return vision_critic.VisualVerdict(passed=critique_passes, issues=[] if critique_passes else ["text overlaps"])
+
+    monkeypatch.setattr(spec_coder_kits.SpecCoderKitsNode, "run", choose_custom)
+    monkeypatch.setattr(scene_graph, "generate_spec", generate_spec)
+    monkeypatch.setattr(vision_critic, "critique_scene", critique_scene)
+
+
+def test_smart_validates():
+    workflow = _builtin("smart.json")
+    assert workflow.name == "Smart"
+    assert validate_workflow(workflow) == []
+    _assert_shared_studio(workflow)
+
+
+def test_smart_uses_the_kit_path_when_a_kit_fits(isolated_storage, monkeypatch):
+    _stub_scene_io(monkeypatch, isolated_storage)
+    result, visits = _compile_and_run(isolated_storage, "smart.json")
+    assert visits == [
+        ("voiceover", "next"), ("spec_coder_kits", "next"), ("math_check", "next"),
+        ("layout_check", "ok"), ("render", "ok"),
+    ] + QUALITY_ACCEPT
+
+
+def test_smart_draws_freely_when_no_kit_fits(isolated_storage, monkeypatch):
+    _stub_scene_io(monkeypatch, isolated_storage)
+    _free_drawing(monkeypatch)
+    result, visits = _compile_and_run(isolated_storage, "smart.json")
+    assert visits == [("voiceover", "next"), ("spec_coder_kits", "custom")] + SMART_FREE + [
+        ("free_vision", "pass"), ("accept_scene", None)]
+    assert result["code"] == "free drawing"
+
+
+def test_smart_keeps_its_best_take_when_visual_qa_never_passes(isolated_storage, monkeypatch):
+    _stub_scene_io(monkeypatch, isolated_storage)
+    _free_drawing(monkeypatch, critique_passes=False)
+    result, visits = _compile_and_run(isolated_storage, "smart.json")
+    # The fixer gets its attempts, then the scene is kept with a warning instead
+    # of failing the whole video.
+    assert visits[-2:] == [("free_vision", "gave_up"), ("accept_scene", None)]
+    assert result["status"] == "ready"
+    assert "text overlaps" in result["qa_warning"]

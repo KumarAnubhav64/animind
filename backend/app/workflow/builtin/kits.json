@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "Kits",
   "description": "Use measured diagram kits and local icons with a deterministic fallback.",
   "nodes": [
@@ -379,6 +379,12 @@
       "source": "safe_kit",
       "source_branch": "failed",
       "target": "fail_scene"
+    },
+    {
+      "id": "spec_coder_kits.custom->safe_kit",
+      "source": "spec_coder_kits",
+      "source_branch": "custom",
+      "target": "safe_kit"
     }
   ]
 }

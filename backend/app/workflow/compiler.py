@@ -49,6 +49,7 @@ class SceneRunState(SceneState, total=False):
     qa_issues: list[str]
     # set by spec_coder; render routes errors on the spec path to the fallback coder
     spec_path: bool
+    kit_custom: bool  # the kit coder found no kit that draws the brief (Smart: draw freely)
     layout_defects: list[dict]
     qa_failures: list[dict]
     best_spec_json: str | None

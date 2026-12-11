@@ -45,3 +45,22 @@ def test_focused_diagram_keeps_its_labels_in_frame(tmp_path):
     blocking = [d for d in check_layout(probe, relations_from_spec(spec)) if d.severity == "blocking"]
     assert blocking == []
     assert any(s.camera_frame and s.camera_frame[2] - s.camera_frame[0] < 13 for s in probe.snapshots)
+
+
+def test_kit_coder_hands_a_scene_to_free_drawing_only_when_allowed(monkeypatch):
+    from app.workflow.nodes import spec_coder_kits
+    from app.workflow.types import NodeContext
+
+    async def custom_choice(*args, **kwargs):
+        return KitDraft(kit="custom", slots={})
+
+    monkeypatch.setattr(spec_coder_kits, "structured_call", custom_choice)
+    monkeypatch.setattr(spec_coder_kits, "spec_llm", lambda: None)
+    node = spec_coder_kits.SpecCoderKitsNode()
+    ctx = NodeContext(graph_node_id="spec_coder_kits", visit=1, project_id="p")
+    state = {"title": "Order matters", "narration": "Sort the cards first.", "visual_description": "Cards."}
+
+    allowed = asyncio.run(node.run(state, {"allow_custom": True}, ctx))
+    assert allowed["kit_custom"] is True and node.choose_branch(allowed, {}, ctx) == "custom"
+    refused = asyncio.run(node.run(state, {"allow_custom": False}, ctx))
+    assert refused["spec_failed"] is True and node.choose_branch(refused, {}, ctx) == "failed"

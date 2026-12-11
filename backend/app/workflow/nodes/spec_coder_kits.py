@@ -17,14 +17,25 @@ from app.workflow.nodes._scene_common import MODEL_PARAM, PROMPT_PARAM
 from app.workflow.nodes.spec_coder_v2 import SpecCoderV2Node
 from app.workflow.overrides import prompt_override
 from app.workflow.registry import register
-from app.workflow.types import NodeContext
+from app.workflow.types import NodeContext, ParamSpec
+
+CUSTOM_RULE = """
+When no kit draws the main picture the visual brief describes, return
+{"kit":"custom","slots":{}} and a free-form renderer will draw the brief instead.
+Choose custom when the brief shows objects that move or change, quantities as
+bars, areas or tokens, a worked example on specific items (cards, coins, a
+number line), or a geometric construction, and no kit draws that. A kit that
+would only restate the narration as words in boxes or bullet points (pipeline,
+comparison or labelled_diagram holding sentences) is not a fit for such a brief.
+"""
 
 logger = logging.getLogger(__name__)
 
 
 async def compile_kit_choice(
-    model, system: str, request: str, state: dict, ctx: NodeContext,
-) -> tuple[SceneSpecV2, str]:
+    model, system: str, request: str, state: dict, ctx: NodeContext, *, allow_custom: bool = False,
+) -> tuple[SceneSpecV2, str] | None:
+    """Compile the model's kit choice; None when it chose free drawing (allow_custom)."""
     duration = state.get("audio_duration")
     title = state.get("title") or "Diagram"
     cues = state.get("narration_cues", [])
@@ -40,6 +51,8 @@ async def compile_kit_choice(
                 model, [("system", system), ("human", request + feedback)], KitDraft,
                 attempts=2, project_id=state.get("project_id") or ctx.project_id, method="json_mode",
             )
+            if allow_custom and draft.kit.strip().lower() == "custom":
+                return None
             spec = pace_spec(draft.to_spec(title, duration), cues, duration)
             if issues := spec.validate_ids():
                 raise ValueError("; ".join(issues))
@@ -54,8 +67,11 @@ class SpecCoderKitsNode(SpecCoderV2Node):
     type = "spec_coder_kits"
     label = "Spec Coder (Kits)"
     agent_label = "SpecCoder Kits"
-    branches = ("next", "failed")
-    params = (MODEL_PARAM("coder_model"), PROMPT_PARAM("spec_coder_kits"))
+    branches = ("next", "failed", "custom")
+    params = (
+        MODEL_PARAM("coder_model"), PROMPT_PARAM("spec_coder_kits"),
+        ParamSpec(name="allow_custom", type="bool", default=False, label="Free drawing when no kit fits"),
+    )
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
         if directed := await compile_directed_equations(state, ctx):
@@ -66,13 +82,24 @@ class SpecCoderKitsNode(SpecCoderV2Node):
         visual = state.get("visual_description") or ""
         request = f"Scene title: {title}\nNarration: {narration}\nVisual brief: {visual}"
         system = prompt_override(self.type, SPEC_CODER_KITS_SYSTEM_PROMPT)
+        allow_custom = bool(params.get("allow_custom"))
+        if allow_custom:
+            system += CUSTOM_RULE
         try:
-            spec, code = await compile_kit_choice(spec_llm(), system, request, state, ctx)
+            choice = await compile_kit_choice(spec_llm(), system, request, state, ctx, allow_custom=allow_custom)
         except Exception as error:
             logger.warning("scene %s: compact kit generation failed (%s)",
                            state.get("scene_id"), type(error).__name__)
             return {"spec_failed": True, "spec_path": False, "spec_json": None,
                     "code": None, "fell_back": False, "spec_error": str(error)}
+        if choice is None:
+            await publish(project_id, {
+                "type": "workflow", "agent": self.agent_label, "node": "specgen",
+                "scene_id": state.get("scene_id"), "scene_idx": state.get("scene_idx", 0),
+                "message": "No diagram kit draws this scene's brief; handing it to free-form drawing.",
+            })
+            return {"kit_custom": True, "spec_failed": False}
+        spec, code = choice
 
         spec_json = spec.dump_clean_json()
         await publish(project_id, {
@@ -90,4 +117,6 @@ class SpecCoderKitsNode(SpecCoderV2Node):
         }
 
     def choose_branch(self, merged: dict, params: dict, ctx: NodeContext) -> str:
-        return "failed" if merged.get("spec_failed") else "next"
+        if merged.get("spec_failed"):
+            return "failed"
+        return "custom" if merged.get("kit_custom") else "next"

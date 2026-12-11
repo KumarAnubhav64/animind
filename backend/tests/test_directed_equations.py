@@ -95,4 +95,30 @@ def test_spoken_calculations_must_be_shown():
         {"narration": "A boat floats because water pushes up harder underneath.", "visual_description": "Hull."},
     ]}
     issues = unshown_calculations(board)
-    assert len(issues) == 1 and issues[0].startswith("Scene 1 ")
+    # A brief that mentions the equation is not enough: only shots reach the screen.
+    assert [issue.split(" ")[1] for issue in issues] == ["1", "3"]
+
+
+def test_spoken_arithmetic_in_words_must_be_shown():
+    from app.schemas.equation import unshown_calculations
+
+    board = {"scenes": [
+        # Real Director output: math spoken in words, with the numbers only in the
+        # visual brief. Kits and Default render equations from shots, not briefs.
+        {"narration": "After year one, the balance becomes $110 because 10% of $100 is $10, "
+                      "which joins the original amount.",
+         "visual_description": "Phase 1: a $100 bar grows to $110."},
+        {"narration": "Year two multiplies the new $110 by the same factor 1.10 to reach $121.",
+         "visual_description": "Tiles show $110 × 1.10 = $121 under each year."},
+        {"narration": "In 1905, Einstein published 4 papers that changed physics.",
+         "visual_description": "A timeline."},
+    ]}
+    issues = unshown_calculations(board)
+    assert [issue.split(" ")[1] for issue in issues] == ["1", "2"]
+
+
+def test_numbers_without_arithmetic_are_not_a_calculation():
+    from app.schemas.equation import _spoken_calculation
+
+    assert _spoken_calculation("With 2, 9, 4, and 7 on the table, checking 9 tells us nothing "
+                               "about which side holds 7: the cards are out of order.") is None

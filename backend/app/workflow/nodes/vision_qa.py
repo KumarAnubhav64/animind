@@ -39,7 +39,13 @@ class VisionQANode(NodeType):
         try:
             # The router (choose_branch) decides retry/give-up, not critique_node.
             with settings_overlay(vision_max_attempts=99, max_scene_retries=99):
-                return await scene_graph.critique_node(state)
+                update = await scene_graph.critique_node(state)
+            if update.get("error") and ctx.visit >= params.get("max_attempts", 3):
+                # A workflow may accept the last take rather than fail the video;
+                # say why on the scene.
+                update["qa_warning"] = (f"visual QA still unhappy after {ctx.visit} attempts: "
+                                        f"{update['error']}")[:500]
+            return update
         finally:
             current_frames_dir.reset(token)
 
