@@ -121,6 +121,7 @@ async def run_scene_workflow(
         "narration": scene.narration,
         "visual_description": scene.visual_description or "",
         "equation_shots": scene.equation_shots,
+        "kit_draft": scene.kit_draft,
         "context": context,
         "recent_specs": recent_specs,
         "project_topic": project_topic,

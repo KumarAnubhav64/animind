@@ -222,6 +222,7 @@ class SceneState(TypedDict):
     narration: str
     visual_description: str
     equation_shots: NotRequired[list[dict] | None]
+    kit_draft: NotRequired[dict | None]
     project_topic: str  # overall video topic for visual QA context
     # evolving
     audio_path: str | None

@@ -198,6 +198,12 @@ class SpecCompilerV2(SpecCompiler):
                 self._reveal_equation(kit_id, outline, item, shown)
                 shown.add(item)
                 continue
+            if item in outline.motions:
+                for line, seconds in outline.motions[item].lines:
+                    self.emit(line, seconds)
+                self.emit(f"self.add({_var(kit_id)}.add({', '.join(map(_var, children))}))")
+                shown.add(item)
+                continue
             anims = []
             roots = []
             for child in children:

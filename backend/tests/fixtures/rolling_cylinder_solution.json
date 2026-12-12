@@ -1,0 +1,135 @@
+{
+  "title": "Rolling Cylinder on Incline",
+  "kind": "incline",
+  "question_say": [
+    "A solid cylinder of mass 2 kilogram and radius 0.1 metre is released from rest at the top of a 30 degree incline.",
+    "The incline has height 1.2 metre and the cylinder rolls without slipping.",
+    "Find its acceleration, the friction force on it, and its speed at the bottom, taking g equal to 10 metre per second squared."
+  ],
+  "givens": [
+    {
+      "symbol": "m",
+      "value": 2.0,
+      "unit": "kg",
+      "tex": "m = 2\\,\\text{kg}"
+    },
+    {
+      "symbol": "R",
+      "value": 0.1,
+      "unit": "m",
+      "tex": "R = 0.1\\,\\text{m}"
+    },
+    {
+      "symbol": "theta",
+      "value": 30.0,
+      "unit": "deg",
+      "tex": "\\theta = 30^\\circ"
+    },
+    {
+      "symbol": "h",
+      "value": 1.2,
+      "unit": "m",
+      "tex": "h = 1.2\\,\\text{m}"
+    },
+    {
+      "symbol": "g",
+      "value": 10.0,
+      "unit": "m/s^2",
+      "tex": "g = 10\\,\\text{m/s}^2"
+    }
+  ],
+  "diagram": {
+    "angle_deg": 30,
+    "body": "cylinder",
+    "body_label": "solid cylinder",
+    "angle_label": "\\theta",
+    "height_label": "h",
+    "rolls": true,
+    "forces": [
+      {
+        "kind": "weight",
+        "label": "mg",
+        "say": "The weight m g acts straight down from the centre."
+      },
+      {
+        "kind": "normal",
+        "label": "N",
+        "say": "The normal force N acts perpendicular to the incline surface."
+      },
+      {
+        "kind": "friction_up",
+        "label": "f",
+        "say": "The friction force f acts up the incline and provides the torque for rolling."
+      }
+    ]
+  },
+  "principle_say": "We use Newton's second law along the incline together with the torque equation about the centre of the cylinder.",
+  "steps": [
+    {
+      "tex": "mg\\sin\\theta - f = ma",
+      "say": "Along the incline the weight component minus friction gives the linear acceleration."
+    },
+    {
+      "tex": "fR = I\\alpha",
+      "say": "The friction force provides the torque about the centre of the cylinder."
+    },
+    {
+      "tex": "a = \\alpha R",
+      "say": "Rolling without slipping links the linear acceleration to the angular acceleration."
+    },
+    {
+      "tex": "I = \\tfrac12 mR^2",
+      "say": "For a solid cylinder the moment of inertia about its axis is one half m R squared."
+    },
+    {
+      "tex": "f = \\tfrac12 ma",
+      "say": "Substituting the torque and rolling condition gives friction equal to one half m a."
+    },
+    {
+      "tex": "mg\\sin\\theta = \\tfrac32 ma",
+      "say": "Putting this friction back into the force equation leaves three halves m a on the right."
+    },
+    {
+      "tex": "a = \\tfrac23 g\\sin\\theta",
+      "say": "Solving gives the acceleration as two thirds of g sine theta."
+    },
+    {
+      "tex": "a = \\tfrac23\\cdot 10\\cdot\\sin 30^\\circ = \\tfrac{10}{3}",
+      "say": "With g equal to 10 and sine thirty degrees equal to one half, the acceleration is ten thirds."
+    },
+    {
+      "tex": "f = \\tfrac12 ma = \\tfrac12\\cdot 2\\cdot\\tfrac{10}{3} = \\tfrac{10}{3}",
+      "say": "The friction force is one half m a, which is also ten thirds newtons."
+    },
+    {
+      "tex": "v = \\sqrt{\\tfrac{4gh}{3}} = \\sqrt{\\tfrac{4\\cdot 10\\cdot 1.2}{3}} = 4",
+      "say": "By energy conservation the speed at the bottom is the square root of four g h over three, which is four metres per second."
+    }
+  ],
+  "answers": [
+    {
+      "name": "acceleration of the cylinder",
+      "formula": "2*g*sin(theta)/3",
+      "value": 3.3333333333333335,
+      "unit": "m/s^2",
+      "tex": "a = \\tfrac{10}{3}\\,\\text{m/s}^2",
+      "say": "The acceleration of the cylinder is ten thirds metre per second squared."
+    },
+    {
+      "name": "friction force on the cylinder",
+      "formula": "m*g*sin(theta)/3",
+      "value": 3.3333333333333335,
+      "unit": "N",
+      "tex": "f = \\tfrac{10}{3}\\,\\text{N}",
+      "say": "The friction force on the cylinder is ten thirds newton."
+    },
+    {
+      "name": "speed at the bottom",
+      "formula": "sqrt(4*g*h/3)",
+      "value": 4.0,
+      "unit": "m/s",
+      "tex": "v = 4\\,\\text{m/s}",
+      "say": "The speed of the cylinder at the bottom is four metre per second."
+    }
+  ]
+}

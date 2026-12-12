@@ -23,6 +23,9 @@ class ScenePlan(BaseModel):
         description="Concrete description of what the animation should show"
     )
     equation_shots: EquationShots | None = None
+    # A ready diagram ({"kit", "slots", "cue_order"}) planned with the scene, e.g. by the
+    # question solver; the scene then skips choosing a kit.
+    kit_draft: dict | None = None
 
     @field_validator("equation_shots", mode="wrap")
     @classmethod
@@ -46,7 +49,7 @@ class Storyboard(BaseModel):
 
 
 class ProjectCreate(BaseModel):
-    topic: str = Field(min_length=3, max_length=500)
+    topic: str = Field(min_length=3, max_length=2000)
     audience_level: Literal["beginner", "intermediate", "advanced"] = "beginner"
     subject: str | None = None
     workflow_id: str | None = None

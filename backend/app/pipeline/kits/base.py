@@ -43,6 +43,17 @@ class KitCue:
     hold_seconds: float
 
 
+@dataclass(frozen=True)
+class KitMotion:
+    """Animation an item plays when it is revealed, in place of a plain fade-in.
+
+    ``lines`` are Manim statements as (code, seconds) pairs; a line that plays an
+    animation ends with ``run_time=<seconds>)`` so pacing can compress it. The
+    lines must add the item's children to the scene themselves.
+    """
+    lines: tuple[tuple[str, float], ...]
+
+
 @dataclass
 class KitOutline:
     children: list[ChildSpec] = field(default_factory=list)
@@ -55,6 +66,7 @@ class KitOutline:
     coordinate_vectors: dict[str, tuple[str, int, int]] = field(default_factory=dict)
     equation_cameras: dict[str, str] = field(default_factory=dict)
     cues: dict[str, KitCue] = field(default_factory=dict)
+    motions: dict[str, KitMotion] = field(default_factory=dict)
 
     def select_items(self, requested: list[str] | str | None) -> list[str]:
         if requested is None or requested == "all" or "all" in requested:
