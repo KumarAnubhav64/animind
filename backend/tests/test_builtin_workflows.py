@@ -69,6 +69,7 @@ def test_sync_inserts_all_builtins_default_unchanged(isolated_storage):
         "Direct code": _builtin("direct_code.json"),
         "Kits": _builtin("kits.json"),
         "Smart": _builtin("smart.json"),
+        "Solve question": _builtin("question.json"),
     }
     assert set(first) == set(expected)
     for name, row in first.items():
@@ -210,7 +211,7 @@ def _stub_scene_io(monkeypatch, tmp_path, *, layout_blocks=False, vision_fails=F
     return repair_prompts
 
 
-def _compile_and_run(tmp_path, filename, *, status="ready"):
+def _compile_and_run(tmp_path, filename, *, status="ready", **initial):
     completed = []
 
     async def record(visit):
@@ -224,6 +225,7 @@ def _compile_and_run(tmp_path, filename, *, status="ready"):
     result = asyncio.run(graph.ainvoke({
         "project_id": ctx.project_id, "scene_id": ctx.scene_id, "attempts": 1,
         "narration": "The boat floats.", "visual_description": "Show a hull above the water.",
+        **initial,
     }))
     assert result["status"] == status
     return result, completed
@@ -446,3 +448,52 @@ def test_free_drawing_first_hands_a_second_failure_to_the_safe_kit():
     assert node.choose_branch(first, {}, None) == "free"
     for state in ({"free_tried": True}, {"safe_kit": True}):
         assert node.choose_branch(asyncio.run(node.run(state, {}, None)), {}, None) == "safe"
+
+
+INCLINE_DRAFT = {"kit": "incline", "slots": {
+    "angle_deg": 30, "body": "cylinder", "forces": [{"kind": "weight", "label": "mg"}],
+    "steps": ["a = g\\sin\\theta"]}}
+
+
+def test_question_validates():
+    workflow = _builtin("question.json")
+    assert workflow.name == "Solve question"
+    assert validate_workflow(workflow) == []
+
+
+def test_preset_kit_compiles_the_planned_diagram():
+    from app.workflow.nodes.preset_kit import PresetKitNode
+    from app.workflow.types import NodeContext
+
+    node = PresetKitNode()
+    update = asyncio.run(node.run({"kit_draft": INCLINE_DRAFT, "title": "Incline", "audio_duration": 8.0,
+                                   "narration": "It rolls.", "narration_cues": []},
+                                  node.resolve_params({}), NodeContext(graph_node_id="preset_kit", visit=1)))
+    assert update["preset"] and update["spec_mode"] == "v2" and '"incline"' in update["spec_json"]
+    assert "class VideoScene" in update["code"]
+
+
+def test_question_draws_the_planned_diagram(isolated_storage, monkeypatch):
+    from app.workflow.nodes import preset_kit
+
+    _stub_scene_io(monkeypatch, isolated_storage)
+
+    async def planned(self, state, params, ctx):
+        assert state["kit_draft"] == INCLINE_DRAFT
+        spec = _spec()
+        return {"preset": True, "spec_json": spec.dump_clean_json(), "code": compile_spec(spec, 8.0, mode="v2"),
+                "spec_mode": "v2", "spec_path": True}
+
+    monkeypatch.setattr(preset_kit.PresetKitNode, "run", planned)
+    _, visits = _compile_and_run(isolated_storage, "question.json", kit_draft=INCLINE_DRAFT)
+    assert visits == [
+        ("voiceover", "next"), ("preset_kit", "next"), ("math_check", "next"),
+        ("layout_check", "ok"), ("render", "ok"),
+    ] + QUALITY_ACCEPT
+
+
+@pytest.mark.parametrize("draft", [None, {"kit": "incline", "slots": {"angle_deg": 90}}])
+def test_question_chooses_a_kit_without_a_usable_plan(isolated_storage, monkeypatch, draft):
+    _stub_scene_io(monkeypatch, isolated_storage)
+    _, visits = _compile_and_run(isolated_storage, "question.json", kit_draft=draft)
+    assert visits[:3] == [("voiceover", "next"), ("preset_kit", "none"), ("spec_coder_kits", "next")]

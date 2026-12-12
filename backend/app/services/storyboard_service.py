@@ -122,6 +122,8 @@ async def generate_storyboard(project_id: str):
             )
         if outline is not None:
             project_repo.update(project.id, outline_json=json.dumps(outline, ensure_ascii=False))
+        if storyboard.title:
+            project_repo.update(project.id, title=_sanitize_text(storyboard.title)[:120])
         for i, scene_plan in enumerate(storyboard.scenes):
             scene_repo.create(
                 project_id=project.id,
@@ -131,6 +133,7 @@ async def generate_storyboard(project_id: str):
                 visual_description=_sanitize_text(scene_plan.visual_description),
                 equation_shots=[shot.model_dump() for shot in scene_plan.equation_shots]
                 if scene_plan.equation_shots else None,
+                kit_draft=scene_plan.kit_draft,
                 status="pending",
             )
         # Save assistant acknowledgment

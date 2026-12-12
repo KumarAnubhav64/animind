@@ -71,6 +71,20 @@ def test_vision_qa_branches(merged, visit, expected):
     assert n.choose_branch(merged, params, ctx(visit)) == expected
 
 
+@pytest.mark.parametrize(
+    "merged,expected",
+    [
+        ({"qa_failures": []}, "pass"),
+        ({"qa_failures": [{"item_id": "c1"}]}, "fail"),
+        # a planned (code-laid-out) diagram is never sent to repair
+        ({"qa_failures": [{"item_id": "c1"}], "preset": True}, "gave_up"),
+    ],
+)
+def test_vision_checks_keep_a_planned_diagram(merged, expected):
+    n = node("vision_checks")
+    assert n.choose_branch(merged, n.resolve_params({}), ctx(1)) == expected
+
+
 def test_vision_qa_skip_takes_pass_branch():
     n = node("vision_qa")
     merged = {"error": None, "qa_warning": "visual QA unavailable"}

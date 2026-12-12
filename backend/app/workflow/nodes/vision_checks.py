@@ -108,7 +108,9 @@ class VisionChecksNode(NodeType):
     def choose_branch(self, merged: dict, params: dict, ctx: NodeContext) -> str:
         if not merged.get("qa_failures"):
             return "pass"
-        if merged.get("safe_kit") or ctx.visit >= params.get("max_attempts", 2):
+        # A planned diagram is laid out in code from the solved question: a repair could
+        # only replace it with a guess, so a complaint is kept as a warning instead.
+        if merged.get("safe_kit") or merged.get("preset") or ctx.visit >= params.get("max_attempts", 2):
             return "gave_up"
         return "fail"
 

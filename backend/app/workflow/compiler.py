@@ -65,6 +65,8 @@ class SceneRunState(SceneState, total=False):
     safe_kit_exhausted: bool
     free_tried: bool  # Smart: a failed kit scene was sent to free drawing once
     free_route: str
+    kit_draft: dict | None  # a diagram planned with the storyboard (question solver)
+    preset: bool
 
 
 class RunContext(BaseModel):

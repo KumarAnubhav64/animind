@@ -672,7 +672,7 @@ async def _branding(project_id: str) -> dict[str, str | None]:
 
     project = project_repo.get(project_id)
     intro, outro = await brand_clips(
-        project.topic if project else "", _project_media_dir(project_id) / "branding",
+        (project.title or project.topic) if project else "", _project_media_dir(project_id) / "branding",
         media_root() / "_branding",
     )
     return {
