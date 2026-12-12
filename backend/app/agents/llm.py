@@ -124,6 +124,17 @@ def _quota_exhausted(error: Exception) -> bool:
     return status == 402 or (status in (403, 429) and any(marker in text for marker in _QUOTA_MARKERS))
 
 
+_DOWN_MARKERS = ("maintenance", "service unavailable", "temporarily unavailable", "bad gateway",
+                 "upstream connect error")
+_DOWN_COOLDOWN_SECONDS = 600.0
+
+
+def _provider_down(error: Exception) -> bool:
+    """The whole provider is out (e.g. 'CoArena is in maintenance mode'): retrying
+    it only burns time, so move to the next provider at once."""
+    return _status(error) in (502, 503, 504) and any(marker in str(error).lower() for marker in _DOWN_MARKERS)
+
+
 def _transient(error: Exception) -> bool:
     status = _status(error)
     if status is None:
@@ -147,6 +158,10 @@ def _cooldown_seconds(error: Exception) -> float:
 
 class _QuotaExhausted(Exception):
     pass
+
+
+class _ProviderDown(Exception):
+    """The provider is unavailable (maintenance, or it kept failing); the next one may answer."""
 
 
 class _TooLarge(Exception):
@@ -238,9 +253,9 @@ class GatedChatOpenAI(ChatOpenAI):
                 if position == len(ordered):
                     raise error.__cause__ from None
                 failures.append(f"{base_url}: {error}")
-            except (_QuotaExhausted, _TooLarge) as error:
+            except (_QuotaExhausted, _TooLarge, _ProviderDown) as error:
                 failures.append(f"{base_url}: {error}")
-        raise RuntimeError("No LLM provider is available; every configured quota is used up. "
+        raise RuntimeError("No LLM provider is available; each is out of quota or down. "
                            + " | ".join(failures))
 
     async def _call(self, base_url: str, client: ChatOpenAI, *args, **kw):
@@ -271,8 +286,18 @@ class GatedChatOpenAI(ChatOpenAI):
                     logger.warning("LLM provider %s quota exhausted (skipping %.0f min); failing over: %s",
                                    base_url, cooldown / 60, str(error)[:200])
                     raise _QuotaExhausted(str(error)[:300]) from error
-                if not _transient(error) or attempt == _TRANSIENT_ATTEMPTS - 1:
+                if _provider_down(error):
+                    _DEAD_PROVIDERS[base_url] = time.monotonic() + _DOWN_COOLDOWN_SECONDS
+                    logger.warning("LLM provider %s is down (skipping %.0f min); failing over: %s",
+                                   base_url, _DOWN_COOLDOWN_SECONDS / 60, str(error)[:200])
+                    raise _ProviderDown(str(error)[:300]) from error
+                if not _transient(error):
                     raise
+                if attempt == _TRANSIENT_ATTEMPTS - 1:
+                    # It kept failing: let the next provider try rather than failing the scene.
+                    _DEAD_PROVIDERS[base_url] = time.monotonic() + _DEFAULT_COOLDOWN_SECONDS
+                    logger.warning("LLM provider %s kept failing; failing over: %s", base_url, str(error)[:200])
+                    raise _ProviderDown(str(error)[:300]) from error
                 await asyncio.sleep(min(30.0, 2.0 * 2 ** attempt) + random.uniform(0, 1))
         raise AssertionError("unreachable")
 

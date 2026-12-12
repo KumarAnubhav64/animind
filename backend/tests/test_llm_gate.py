@@ -312,3 +312,65 @@ def test_a_second_key_on_the_same_gateway_is_its_own_provider(monkeypatch):
     assert asyncio.run(client.ainvoke("hi")).content == "ok"
     # Only the exhausted key is skipped on the next call.
     assert calls == ["main-key", "backup-key", "backup-key"]
+
+
+class _MaintenanceError(Exception):
+    status_code = 503
+
+    def __init__(self):
+        super().__init__("Error code: 503 - {'error': 'maintenance_mode', 'message': 'CoArena is in maintenance mode.'}")
+
+
+class _FlakyError(Exception):
+    status_code = 500
+
+    def __init__(self):
+        super().__init__("Error code: 500 - internal error")
+
+
+def _two_providers(monkeypatch, primary_error):
+    calls = []
+
+    async def fake_agenerate(self, *args, **kwargs):
+        calls.append(str(self.openai_api_base))
+        if "primary" in str(self.openai_api_base):
+            raise primary_error()
+        return _ok()
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(llm.ChatOpenAI, "_agenerate", fake_agenerate)
+    monkeypatch.setattr(llm.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(llm, "_DEAD_PROVIDERS", {})
+    monkeypatch.setattr(llm, "_llm_fallbacks", lambda: [{"base_url": "http://backup/v1", "api_key": "k2", "model": "b"}])
+    return calls, llm.gated_chat_openai(model="main", api_key="k", base_url="http://primary/v1")
+
+
+def test_provider_in_maintenance_fails_over_at_once(monkeypatch):
+    calls, client = _two_providers(monkeypatch, _MaintenanceError)
+    assert asyncio.run(client.ainvoke("hi")).content == "ok"
+    assert calls == ["http://primary/v1", "http://backup/v1"]
+    # The next request goes straight to the backup while the primary cools down.
+    asyncio.run(client.ainvoke("again"))
+    assert calls[-1] == "http://backup/v1" and calls.count("http://primary/v1") == 1
+
+
+def test_provider_that_keeps_failing_hands_over_to_the_next(monkeypatch):
+    calls, client = _two_providers(monkeypatch, _FlakyError)
+    assert asyncio.run(client.ainvoke("hi")).content == "ok"
+    assert calls == ["http://primary/v1"] * llm._TRANSIENT_ATTEMPTS + ["http://backup/v1"]
+
+
+def test_every_provider_down_reports_it(monkeypatch):
+    async def fake_agenerate(self, *args, **kwargs):
+        raise _MaintenanceError()
+
+    monkeypatch.setattr(llm.ChatOpenAI, "_agenerate", fake_agenerate)
+    monkeypatch.setattr(llm, "_DEAD_PROVIDERS", {})
+    monkeypatch.setattr(llm, "_llm_fallbacks", lambda: [{"base_url": "http://backup/v1", "api_key": "k2", "model": "b"}])
+    client = llm.gated_chat_openai(model="main", api_key="k", base_url="http://primary/v1")
+    import pytest
+
+    with pytest.raises(RuntimeError, match="out of quota or down"):
+        asyncio.run(client.ainvoke("hi"))
