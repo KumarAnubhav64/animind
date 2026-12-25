@@ -84,6 +84,7 @@ def test_emphasized_shot_always_zooms_in():
     assert shot_camera(EquationShot(terms=["0.10", r"\times", "10", "=", "1"], caption="c",
                                     camera="wide", emphasis=5)) == "close_up"
     assert shot_camera(EquationShot(terms=["1"], caption="c", camera="pan")) == "pan"
+    assert shot_camera(EquationShot(terms=["1"], caption="c", camera="pan", emphasis=1)) == "pan"
     assert shot_camera(EquationShot(terms=["1"], caption="c", camera="wide", emphasis=4)) == "wide"
 
 

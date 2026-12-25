@@ -31,7 +31,7 @@ RECURSION_LIMIT = 60
 SUMMARY_KEYS = (
     "error", "qa_issues", "qa_warning", "attempts", "approved", "issues", "detail",
     "blocking", "warnings", "by_check", "layout_defects", "qa_failures", "check_results",
-    "fell_back", "spec_error", "topic_coverage", "student_review",
+    "fell_back", "spec_error", "topic_coverage", "student_review", "layout_patch_result", "layout_patch_metrics", "layout_probe_reused",
 )
 _MAX_TEXT = 2000
 
@@ -51,8 +51,13 @@ class SceneRunState(SceneState, total=False):
     spec_path: bool
     kit_custom: bool  # the kit coder found no kit that draws the brief (Smart: draw freely)
     layout_defects: list[dict]
+    layout_check_unlabelled: bool
+    layout_warning: str | None
     qa_failures: list[dict]
     best_spec_json: str | None
+    best_layout_code: str | None
+    best_layout_probe: str | None
+    best_layout_check_unlabelled: bool
     best_layout_score: int | None
     best_layout_defects: list[dict]
     best_video_path: str | None

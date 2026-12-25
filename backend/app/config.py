@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     # need far fewer repairs). Falls back to the main provider, then llm_fallbacks.
     coder_lead: str = ""
 
+    # Dedicated OpenAI-compatible model for the Layout Patch experiment.
+    layout_patch_model: str = ""
+    layout_patch_base_url: str = ""
+    layout_patch_api_key: str = ""
+    layout_patch_reasoning_effort: Literal["low", "medium", "high"] | None = None
+
     planner_model: str = "openai/gpt-oss-120b"  # only model that handles nested json_schema reliably
     coder_model: str = "openai/gpt-oss-120b"  # strongest codegen
     fixer_model: str = "openai/gpt-oss-20b"  # plain-text repair; keeps 120b TPM budget for codegen

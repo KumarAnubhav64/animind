@@ -34,7 +34,7 @@ A storyboard with gaps skips the feasibility call and goes straight back to the 
 
 ## Equation camera rule
 
-The Director could request `close_up` shots, but it marked every shot `wide` in the first run, so no zoom happened. A shot that highlights a term (`emphasis`) now always renders as a close-up (`shot_camera` in `backend/app/schemas/equation.py`). In the next run, the shot isolating `10 × 0.10 = 1` zoomed in as intended.
+The Director could request `close_up` shots, but it marked every shot `wide` in the first run, so no zoom happened. A wide shot that highlights a term now renders as a close-up. An explicit pan stays a pan and retains the highlight. The Director is also asked to give equation shots their own scenes so the Spec Coder and visual reviewer agree on what the equation kit will draw.
 
 ## Next measurements
 
@@ -53,3 +53,11 @@ Control check on the compound-interest topic (same student model, same three req
 | First Groq storyboard, 2 scenes, stopped at year one | 2 | 0/3 |
 
 The doubts on the weak storyboard named real gaps ("How does the earlier interest make the next year's interest $1 larger?", "How would I extend this expression to year three?"). Two storyboards are only a sanity check; a held-out set is needed before claiming the student review improves learning.
+
+## Default workflow retry
+
+The fresh run kept the Coarena model configuration (DeepSeek V4.1 Flash for planning, coding and repair, GPT-6 Luna for simulated student review, and Gemini 3.8 Flash for vision). Coarena returned a daily-quota error before generating a storyboard. Gateway substitution was disabled for this retry.
+
+We replayed the four scenes from the earlier Coarena Default storyboard using the Default Spec Coder, the equation kit, and local Kokoro narration. The saved simple-interest equation ended in an equals sign, so the replay supplies the `130` result already stated in that scene's narration. The other shot terms and narration come from the saved storyboard. All four chapters passed the Spec Coder's framing check. The complete 95-second MP4 decodes with audio and video. It shows the extra dollar, the compounded balance of `133.10`, and the `3.10` difference. This replay exercises compilation and rendering of the saved plan. It provides no result for fresh storyboard generation or live vision review.
+
+- [Compound interest replay](../../backend/media/compound-interest-default-retry/compound-interest-default.mp4)

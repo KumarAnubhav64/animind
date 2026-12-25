@@ -97,7 +97,7 @@ def test_layout_check_gave_up_reverts_to_best(monkeypatch, tmp_path):
     )
     assert branch == "gave_up"
     assert update["spec_json"] == best["best_spec_json"]
-    assert update["code"] == compile_spec(_spec(), 8, mode="v2")
+    assert update["code"] == "candidate"
     assert update["layout_defects"] == [{**best["layout_defects"][0], "severity": "warning"}]
     assert best["best_layout_defects"][0]["severity"] == "blocking"
     assert "best_layout_score" not in update
@@ -184,7 +184,8 @@ def test_compiled_layout_check_preserves_selected_candidate(monkeypatch, tmp_pat
         # gave_up reports the candidate it keeps (the best earlier spec), not this visit's probe.
         summary = {k: v for k, v in visits[1].summary.items() if k != "layout_defects"}
         assert summary == {"blocking": 1, "warnings": 0, "by_check": {"out_of_frame": 1}}
-        assert visits[1].artifacts == {"probe": str(tmp_path / "runs/layout-2/probe.json")}
+        assert visits[1].artifacts == {"probe": str(tmp_path / "runs/layout-1/probe.json")}
+        assert result["code"] == "first"
         assert result["spec_json"] == _spec().dump_clean_json()
         assert result["layout_defects"] == [{**result["best_layout_defects"][0], "severity": "warning"}]
         assert result["layout_defects"][0]["object_ids"] == ["panel"]
@@ -201,7 +202,7 @@ def test_layout_check_gave_up_summary_reports_selected_candidate(monkeypatch, tm
     _stub_probe(monkeypatch, _probe(_panel(x=6)))
     best, _, _ = _run(tmp_path)
     _stub_probe(monkeypatch, _probe(_panel(x=6), _panel("other", x=-8)))
-    update, branch, _ = _run(tmp_path, visit=4, state={**best, "audio_duration": 8})
+    update, branch, _ = _run(tmp_path, visit=4, state={**best, "audio_duration": 8, "code": "second candidate"})
     assert branch == "gave_up"
     assert update["blocking"] == 1  # the reverted best candidate's count, not this visit's 2
 
@@ -214,3 +215,35 @@ def test_free_drawing_is_probed_with_named_objects_only_when_it_draws_the_same()
     edited = v1 + "        self.wait(1)\n"
     assert layout_check._tagged_v1(edited, spec, {"audio_duration": 9}) == edited
     assert layout_check._tagged_v1("v2 code", spec, {"spec_mode": "v2"}) == "v2 code"
+
+
+def test_identical_layout_reuses_measurement_without_a_second_probe(monkeypatch, tmp_path):
+    _stub_probe(monkeypatch, _probe(_panel(x=6)))
+    best, _, _ = _run(tmp_path)
+
+    async def unexpected_probe(*args, **kwargs):
+        pytest.fail("an identical measured candidate should not be dry-run again")
+
+    monkeypatch.setattr(layout_check, "probe_scene", unexpected_probe)
+    update, branch, artifacts = _run(tmp_path, visit=4, state=best)
+
+    assert branch == "gave_up"
+    assert update["layout_probe_reused"] is True
+    assert update["code"] == "candidate"
+    assert update["blocking"] == 1
+    assert artifacts == {"probe": str(tmp_path / "runs/layout-1/probe.json")}
+
+
+def test_failed_probe_cannot_replace_a_measured_candidate(monkeypatch, tmp_path):
+    _stub_probe(monkeypatch, _probe(_panel(x=6), _panel("other", x=-8)))
+    best, _, _ = _run(tmp_path)
+
+    async def broken(code, work_dir):
+        raise ProbeError("timed out")
+
+    monkeypatch.setattr(layout_check, "probe_scene", broken)
+    update, branch, artifacts = _run(tmp_path, visit=4, state={**best, "code": "unmeasured"})
+    assert branch == "gave_up"
+    assert update["code"] == "candidate"
+    assert update["blocking"] == 2
+    assert artifacts == {"probe": str(tmp_path / "runs/layout-1/probe.json")}

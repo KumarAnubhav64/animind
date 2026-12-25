@@ -158,7 +158,11 @@ def _stub_scene_io(monkeypatch, tmp_path, *, layout_blocks=False, vision_fails=F
     async def repair_call(llm, messages, schema, **kwargs):
         assert schema is SpecRepair
         repair_prompts.append(messages[1][1])
-        return SpecRepair(spec=spec, changes=[], preserve=["water", "hull", "caption"])
+        revised = spec.model_copy(deep=True)
+        if layout_blocks:
+            hull = next(action for beat in revised.beats for action in beat.actions if action.id == "hull")
+            hull.at = [4.5, 0.5]
+        return SpecRepair(spec=revised, changes=[], preserve=["water", "hull", "caption"])
 
     async def render(state):
         nonlocal render_calls

@@ -391,14 +391,10 @@ async def generate_spec_with(
                 schema,
                 project_id=project_id,
             )
+            # A missing blueprint can be recovered locally before asking the model
+            # to rewrite a scene. Validate the recovered spec as usual.
+            parsed = derive_layout(parsed)
             spec_issues = parsed.validate_ids()
-            if not (parsed.layout and parsed.layout.regions):
-                spec_issues.append(
-                    "the spec is missing its spatial layout (layout.regions) — you MUST define "
-                    "at least one named region with an explicit at:[x,y] center before writing "
-                    "actions. The compiler places every object that references a region at that "
-                    "region's coordinates."
-                )
             if not spec_issues:
                 break
             if spec_attempt < max_spec_retries:
@@ -410,9 +406,7 @@ async def generate_spec_with(
                 "scene %s: spec still has %s issues after %s retries — proceeding anyway",
                 scene_id, len(spec_issues), max_spec_retries,
             )
-        # Guarantee a spatial layout exists even if the model kept omitting it —
-        # derive one deterministically from where the actions place content.
-        parsed = pace_spec(derive_layout(parsed), state.get("narration_cues", []), state.get("audio_duration"))
+        parsed = pace_spec(parsed, state.get("narration_cues", []), state.get("audio_duration"))
         await _progress(
             f"Structured {len(parsed.beats)} beats into a declarative spec ({len(parsed.beats)} action groups); compiling to Manim code."
         )

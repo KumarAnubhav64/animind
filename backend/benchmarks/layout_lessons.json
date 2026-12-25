@@ -1,0 +1,20 @@
+[
+  ["calculus", "train", "Derivative as slope", "Tangent slope", "f'(x)=2x", "At x = 2"],
+  ["calculus", "train", "Area under a line", "Accumulated area", "\\int_0^2 x\\,dx=2", "Area = 2"],
+  ["probability", "train", "Complement events", "Chance of no hits", "P(A^c)=1-P(A)", "Total chance is 1"],
+  ["probability", "train", "Independent coin flips", "Both heads", "P(HH)=\\tfrac14", "Independent trials"],
+  ["thermodynamics", "train", "Ideal gas", "Pressure and volume", "PV=nRT", "Fixed temperature"],
+  ["thermodynamics", "train", "Heat capacity", "Energy input", "Q=mc\\Delta T", "Temperature rises"],
+  ["chemistry", "train", "Molar concentration", "Solute per litre", "c=n/V", "Volume in litres"],
+  ["chemistry", "train", "Reaction yield", "Product made", "Y=\\frac{m_{actual}}{m_{theory}}", "Actual over expected"],
+  ["graph-theory", "train", "Degree sum", "Count edge endpoints", "\\sum_v d(v)=2|E|", "Each edge counts twice"],
+  ["graph-theory", "train", "Edges in a tree", "Connected and acyclic", "|E|=|V|-1", "Tree invariant"],
+  ["statistics", "validation", "Mean of observations", "Equal weights", "\\bar{x}=\\frac{\\sum_i x_i}{n}", "Divide by count"],
+  ["optics", "validation", "Thin lens", "Focus depends on distance", "\\frac1f=\\frac1u+\\frac1v", "Use signed distances"],
+  ["electromagnetism", "test", "Capacitance", "Charge per volt", "C=Q/V", "Units are farads"],
+  ["mechanics", "test", "Rolling without slipping", "Translation and spin", "v=\\omega R", "Contact point at rest"],
+  ["signals", "test", "Fourier period", "Cycles per second", "f=1/T", "Shorter period, higher frequency"],
+  ["vectors", "test", "Dot product", "Projection of a vector", "\\mathbf a\\cdot\\mathbf b=ab\\cos\\theta", "Right angles give zero"],
+  ["series", "test", "Geometric sequence", "A shrinking series", "\\sum_{n=1}^{\\infty}2^{-n}=1", "The sum approaches one"],
+  ["finance", "test", "Compound interest", "Growth on the balance", "A=P(1+r)^t", "Interest earns interest"]
+]

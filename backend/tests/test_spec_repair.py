@@ -189,3 +189,20 @@ def test_repair_keeps_free_drawing_in_its_own_compile_mode(monkeypatch, state):
     monkeypatch.setattr(spec_repair, "planner_llm", lambda: "planner")
     update = asyncio.run(spec_repair.SpecRepairNode().run(state, {}, NodeContext(graph_node_id="spec_repair", visit=1)))
     assert "_tag(" not in update["code"] and update["code"] == state["code"]
+
+
+def test_layout_rewrite_cannot_change_existing_equation_under_same_id(monkeypatch, state):
+    spec = json.loads(state["spec_json"])
+    spec["beats"][0]["actions"].append({"op": "add_equation", "id": "formula", "tex": "C=Q/V"})
+    state["spec_json"] = json.dumps(spec)
+    state["code"] = compile_spec(SceneSpecV2.model_validate(spec), 9, mode="v2")
+    changed = json.loads(state["spec_json"])
+    changed["beats"][0]["actions"][-1]["tex"] = "C=V/Q"
+    calls = _stub(monkeypatch, changed, changed)
+
+    update, branch = _run(_with_layout_defect(state))
+
+    assert branch == "recheck"
+    assert "must preserve the existing" in calls[1][1][1][1]
+    assert update["spec_json"] == state["spec_json"]
+    assert update["code"] == state["code"]

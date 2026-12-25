@@ -31,8 +31,10 @@ def record(
     note: str = "",
 ) -> None:
     tokens_in, tokens_out = _usage(result)
+    response_metadata = getattr(result, "response_metadata", None) or {}
     entry = {
         "model": model,
+        "reported_model": response_metadata.get("model_name") if isinstance(response_metadata, dict) else None,
         "tokens_in": tokens_in,
         "tokens_out": tokens_out,
         "latency_ms": latency_ms,
