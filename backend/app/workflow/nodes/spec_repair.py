@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 
 from langchain_core.exceptions import OutputParserException
 from pydantic import ValidationError
@@ -15,17 +16,31 @@ from app.pipeline.spec_compiler import compile_spec
 from app.prompts.spec_coder_kits import SPEC_CODER_KITS_SYSTEM_PROMPT
 from app.prompts.spec_repair import SPEC_REPAIR_SYSTEM_PROMPT, SpecRepair, spec_repair_user_prompt
 from app.schemas.spec import SceneSpecV2
+from app.workflow.nodes._layout_patch import try_layout_patch
 from app.workflow.nodes._scene_common import MODEL_PARAM, PROMPT_PARAM, code_artifacts, write_run_file
 from app.workflow.nodes.spec_coder_kits import compile_kit_choice
 from app.workflow.overrides import prompt_override
 from app.workflow.registry import register
-from app.workflow.types import NodeContext, NodeType
+from app.workflow.types import NodeContext, NodeType, ParamSpec
 
 logger = logging.getLogger(__name__)
 
 
 def _object_ids(spec: SceneSpecV2) -> set[str]:
     return top_level_ids(spec)
+
+
+_CONTENT_FIELDS = {"text", "tex", "expr", "values", "x_range", "y_range", "offset"}
+
+
+def _instructional_content(spec: SceneSpecV2) -> Counter:
+    content = Counter()
+    for beat in spec.beats:
+        for action in beat.actions:
+            fields = action.model_dump(include=_CONTENT_FIELDS, exclude_none=True)
+            if fields:
+                content[action.op, action.id, json.dumps(fields, sort_keys=True)] += 1
+    return content
 
 
 @register
@@ -39,7 +54,11 @@ class SpecRepairNode(NodeType):
     requires = ("spec_json",)
     produces = ("spec_json", "code", "spec_path")
     branches = ("recheck", "fallback")
-    params = (MODEL_PARAM("planner_model"), PROMPT_PARAM("spec_repair"))
+    params = (
+        MODEL_PARAM("planner_model"), PROMPT_PARAM("spec_repair"),
+        ParamSpec(name="layout_strategy", type="select", default="rewrite", label="Layout repair strategy",
+                  options=["rewrite", "suggestions_first", "patch_model"]),
+    )
 
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
         if state.get("safe_kit"):
@@ -65,6 +84,10 @@ class SpecRepairNode(NodeType):
         named_ids = {object_id for issue in evidence for object_id in issue.get("object_ids", [])}
         protected_ids = _object_ids(current) - named_ids
         system = prompt_override("spec_repair", SPEC_REPAIR_SYSTEM_PROMPT)
+        original_content = _instructional_content(current) if trigger == "layout" else None
+        if original_content is not None:
+            system += ("\nFor layout repair, preserve all existing instructional text, equations, and plotted data. "
+                       "You may add labels to clarify existing objects.")
         if any(action.op == "use_kit" for beat in current.beats for action in beat.actions):
             system += ("\nTo fix a defect on a kit part, edit that kit's slots. "
                        "You may add or remove slot items, and may remove the whole kit only "
@@ -82,6 +105,15 @@ class SpecRepairNode(NodeType):
             # The repaired spec starts a new layout lineage: a later layout gave_up must not
             # revert to a pre-vision candidate that already failed the vision checks.
             update.update(best_spec_json=None, best_layout_score=None, best_layout_defects=[])
+
+        strategy = params.get("layout_strategy", "rewrite")
+        if trigger == "layout" and strategy != "rewrite" and not state.get("kit_slots_only"):
+            patch_update = await try_layout_patch(current, state, ctx, mode, strategy)
+            update.update(patch_update)
+            if patch_update["layout_patch_result"] == "accepted":
+                return update
+            if strategy == "patch_model":
+                return {**update, "spec_path": False, "detail": "layout patch did not pass verification"}
 
         if state.get("kit_slots_only"):
             action = next(action for beat in current.beats for action in beat.actions
@@ -136,6 +168,11 @@ class SpecRepairNode(NodeType):
             if removed:
                 update["detail"] = f"repair rejected: removed {', '.join(sorted(removed))}"
                 break
+            if original_content is not None and (
+                candidate.title != current.title or original_content - _instructional_content(candidate)
+            ):
+                issues = ["Layout repair must preserve the existing title, text, equations, and plotted data."]
+                continue
             candidate = pace_spec(candidate, state.get("narration_cues", []), duration)
             issues = candidate.validate_ids()
             if issues:

@@ -15,7 +15,6 @@ import pytest
 from app.agents import scene_graph, vision_critic
 from app.agents.vision_critic import ChecksVerdict, ItemResult
 from app.pipeline.checklist import CheckItem, build_checklist, contact_sheet
-from app.pipeline.spec_compiler import compile_spec
 from app.schemas.spec import SceneSpecV2
 from app.workflow.compiler import RunContext, SceneRunState, compile_scope
 from app.workflow.nodes._best import keep_best_layout, keep_best_render, revert_to_best_layout
@@ -174,15 +173,22 @@ def test_scene_run_state_has_phase3_keys():
 
 def test_keep_best_layout_only_when_strictly_better():
     # first candidate always recorded
-    assert keep_best_layout({}, "s1", 12) == {"best_spec_json": "s1", "best_layout_score": 12}
+    assert keep_best_layout({}, "s1", "code1", 12) == {
+        "best_spec_json": "s1", "best_layout_code": "code1", "best_layout_score": 12,
+    }
     # a stored spec without a score counts as missing -> worse than anything
-    assert keep_best_layout({"best_spec_json": "old"}, "s1", 50) == {
-        "best_spec_json": "s1", "best_layout_score": 50}
-    state = {"best_spec_json": "s1", "best_layout_score": 5}
-    assert keep_best_layout(state, "s2", 5) == {}  # equal is not strictly better
-    assert keep_best_layout(state, "s2", 7) == {}
-    assert keep_best_layout(state, "s2", 4) == {"best_spec_json": "s2", "best_layout_score": 4}
-    assert keep_best_layout(state, "s3", 0) == {"best_spec_json": "s3", "best_layout_score": 0}
+    assert keep_best_layout({"best_spec_json": "old"}, "s1", "code1", 50) == {
+        "best_spec_json": "s1", "best_layout_code": "code1", "best_layout_score": 50,
+    }
+    state = {"best_spec_json": "s1", "best_layout_code": "code1", "best_layout_score": 5}
+    assert keep_best_layout(state, "s2", "code2", 5) == {}
+    assert keep_best_layout(state, "s2", "code2", 7) == {}
+    assert keep_best_layout(state, "s2", "code2", 4) == {
+        "best_spec_json": "s2", "best_layout_code": "code2", "best_layout_score": 4,
+    }
+    assert keep_best_layout(state, "s3", "code3", 0) == {
+        "best_spec_json": "s3", "best_layout_code": "code3", "best_layout_score": 0,
+    }
 
 
 def test_keep_best_render_only_when_strictly_better():
@@ -196,15 +202,13 @@ def test_keep_best_render_only_when_strictly_better():
 
 
 def test_revert_to_best_layout():
-    assert revert_to_best_layout({}, 6.0) == {}
-    assert revert_to_best_layout({"best_spec_json": None}, 6.0) == {}
-    best = _spec().dump_clean_json()
-    state = {"best_spec_json": best, "spec_json": "{}", "code": "broken"}
-    update = revert_to_best_layout(state, 6.0)
-    assert update["spec_json"] == best
-    expected = compile_spec(SceneSpecV2.model_validate_json(best), 6.0, mode="v2")
-    assert update["code"] == expected
-    assert set(update) == {"spec_json", "code"}
+    assert revert_to_best_layout({}) == {}
+    assert revert_to_best_layout({"best_spec_json": "best spec"}) == {}
+    state = {
+        "best_spec_json": "best spec", "best_layout_code": "measured code",
+        "spec_json": "current spec", "code": "current code",
+    }
+    assert revert_to_best_layout(state) == {"spec_json": "best spec", "code": "measured code"}
 
 
 # ------------------------------------------------------------- checklist

@@ -11,7 +11,7 @@ declarative actions that a compiler turns into a polished 3Blue1Brown-style anim
 
 STEP 1 — SPATIAL BLUEPRINT (MANDATORY, do this FIRST): every scene MUST define a \
 layout with named regions — WHERE things go before WHAT they are. A spec without \
-layout.regions is REJECTED and retried. Give each region an explicit at:[x,y] center \
+layout.regions uses inferred anchors for its referenced regions. Give each region an explicit at:[x,y] center \
 whenever it must sit at a specific spot. Frame: x ∈ [-7, 7], y ∈ [-4, 4]; title bar \
 y ≥ 2.4; muted captions own y < -2.5, so keep content in y ∈ [-2.5, 2.2].
 Common layouts:

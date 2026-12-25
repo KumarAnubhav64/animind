@@ -24,6 +24,12 @@ def _probe_dir(ctx: NodeContext) -> Path | None:
     return ctx.workdir / "runs" / f"{ctx.graph_node_id}-{ctx.visit}"
 
 
+def _probe_artifact(ctx: NodeContext) -> str | None:
+    directory = _probe_dir(ctx)
+    probe = directory / PROBE_JSON if directory is not None else None
+    return str(probe) if probe is not None and probe.is_file() else None
+
+
 def _coverage_error(detail: str) -> list[Defect]:
     return [Defect(check="coverage", severity="blocking", object_ids=[], detail=detail)]
 
@@ -84,39 +90,66 @@ class LayoutCheckNode(NodeType):
     async def run(self, state: dict, params: dict, ctx: NodeContext) -> dict:
         spec_json = state.get("spec_json")
         if state.get("spec_path") is False or not spec_json:
-            return {"layout_defects": [], "blocking": 0, "warnings": 0, "by_check": {}}
+            return {"layout_defects": [], "layout_warning": None, "blocking": 0, "warnings": 0, "by_check": {}}
 
+        check_unlabelled = bool(params.get("check_unlabelled"))
         best = {}
+        reused = False
+        probe_artifact = None
         try:
             spec = SceneSpecV2.model_validate_json(spec_json)
         except ValidationError:
             defects = _coverage_error("layout check could not read the scene spec")
         else:
-            measurement_options = {"check_unlabelled": True} if params.get("check_unlabelled") else {}
-            code = _tagged_v1(state.get("code") or "", spec, state)
-            defects = await _measure(code, spec, ctx, **measurement_options)
-            best = keep_best_layout(state, spec_json, layout_score(defects))
+            code = state.get("code") or ""
+            saved_defects = state.get("best_layout_defects")
+            if (
+                spec_json == state.get("best_spec_json")
+                and code == state.get("best_layout_code")
+                and check_unlabelled == state.get("best_layout_check_unlabelled")
+                and saved_defects is not None
+            ):
+                reused = True
+                probe_artifact = state.get("best_layout_probe")
+                defects = [Defect.model_validate(defect) for defect in saved_defects]
+            else:
+                defects = await _measure(
+                    _tagged_v1(code, spec, state), spec, ctx, check_unlabelled=check_unlabelled,
+                )
+                if not any(d.check == "coverage" and not d.object_ids for d in defects):
+                    probe_artifact = _probe_artifact(ctx)
+                    previous = state if check_unlabelled == state.get("best_layout_check_unlabelled") else {}
+                    best = keep_best_layout(previous, spec_json, code, layout_score(defects))
+                    if best:
+                        best.update(best_layout_check_unlabelled=check_unlabelled, best_layout_probe=probe_artifact)
 
         serialized = [defect.model_dump() for defect in defects]
         if best:
             best["best_layout_defects"] = serialized
         blocking = sum(defect.severity == "blocking" for defect in defects)
-        # Report the geometry measured by this visit's probe artifact, including
-        # blocking defects that no longer gate rendering after the final attempt.
+        # Keep the score and probe artifact bound to the selected candidate.
         update = {
             **best,
             "layout_defects": serialized,
+            "layout_warning": None,
+            "layout_check_unlabelled": check_unlabelled,
+            "layout_probe_reused": True if reused else None,
+            "layout_probe_artifact": probe_artifact,
             "blocking": blocking,
             "warnings": len(defects) - blocking,
             "by_check": dict(Counter(defect.check for defect in defects)),
         }
         if self.choose_branch(update, params, ctx) == "gave_up":
             candidate = {**state, **best}
-            restored = revert_to_best_layout(candidate, state.get("audio_duration"))
+            restored = (revert_to_best_layout(candidate)
+                        if candidate.get("best_layout_check_unlabelled") == check_unlabelled else {})
+            if restored:
+                update["layout_probe_artifact"] = candidate.get("best_layout_probe")
             selected_defects = candidate.get("best_layout_defects", serialized) if restored else serialized
             update.update(restored, layout_defects=[{**defect, "severity": "warning"} for defect in selected_defects])
             selected_blocking = sum(defect.get("severity") == "blocking" for defect in selected_defects)
             update.update(
+                layout_warning=f"Layout review reached its retry limit with {selected_blocking} blocking findings.",
                 blocking=selected_blocking, warnings=len(selected_defects) - selected_blocking,
                 by_check=dict(Counter(defect.get("check") for defect in selected_defects)),
             )
@@ -130,6 +163,5 @@ class LayoutCheckNode(NodeType):
     def artifacts(self, merged: dict, ctx: NodeContext) -> dict[str, str]:
         if merged.get("spec_path") is False or not merged.get("spec_json"):
             return {}
-        directory = _probe_dir(ctx)
-        probe = directory / PROBE_JSON if directory is not None else None
-        return {"probe": str(probe)} if probe is not None and probe.is_file() else {}
+        artifact = merged.get("layout_probe_artifact")
+        return {"probe": artifact} if artifact else {}

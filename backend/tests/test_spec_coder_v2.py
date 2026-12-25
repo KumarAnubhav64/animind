@@ -92,15 +92,14 @@ def test_v1_generate_spec_unchanged(monkeypatch):
     assert {e["node"] for e in events} == {"specgen"}
 
 
-def test_v1_generate_spec_honours_prompt_override_and_retries(monkeypatch):
+def test_v1_derives_missing_layout_in_one_call_and_honours_prompt_override(monkeypatch):
     bad = SceneSpec.model_validate({**V1_SPEC, "layout": None})  # missing layout.regions
     calls = _stub_llm(monkeypatch, bad)
     with prompt_overrides({"spec_coder": "CUSTOM V1"}):
         out = asyncio.run(scene_graph.generate_spec(_state("p-v1-retry")))
-    assert len(calls) == 3  # 1 + max_spec_retries
+    assert len(calls) == 1
     assert all(c["messages"][0] == ("system", "CUSTOM V1") for c in calls)
     assert "CRITICAL FIXES REQUIRED" not in calls[0]["messages"][1][1]
-    assert "CRITICAL FIXES REQUIRED" in calls[1]["messages"][1][1]
     assert out["code"] == compile_spec(derive_layout(bad), 12.0)
 
 

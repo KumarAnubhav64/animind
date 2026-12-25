@@ -70,8 +70,10 @@ EquationShots = Annotated[list[EquationShot], Field(min_length=2, max_length=5)]
 
 
 def shot_camera(shot: EquationShot) -> str:
-    """The camera a shot renders with: a highlighted term always gets a close-up."""
-    return "close_up" if shot.emphasis and shot.emphasis <= len(shot.terms) else shot.camera
+    """Focus a highlighted term in a wide shot, preserving explicitly directed motion."""
+    if shot.camera == "wide" and shot.emphasis and shot.emphasis <= len(shot.terms):
+        return "close_up"
+    return shot.camera
 
 
 _DANGLING = re.compile(r"(=|\\approx|\\times|\\cdot|\\div|[+\-*/]|\\quad|\\to|\\Rightarrow)\s*$")
